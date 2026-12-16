@@ -26,14 +26,14 @@ pub struct Permission {
 impl Role {
     /// Get all permissions for this role
     pub async fn permissions(&self, db: &impl toxi_db::Database) -> toxi_db::Result<Vec<Permission>> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT p.* FROM permissions p
              INNER JOIN role_permissions rp ON p.id = rp.permission_id
              WHERE rp.role_id = ?"
         )
             .bind(self.id);
 
-        let rows = db.fetch_all(query).await?;
+        let rows = db.fetch_all_sql(query).await?;
         let mut permissions = Vec::new();
         
         for row in rows {
@@ -45,7 +45,7 @@ impl Role {
     
     /// Check if role has a specific permission
     pub async fn has_permission(&self, db: &impl toxi_db::Database, permission_name: &str) -> toxi_db::Result<bool> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT 1 FROM permissions p
              INNER JOIN role_permissions rp ON p.id = rp.permission_id
              WHERE rp.role_id = ? AND p.name = ?
@@ -53,7 +53,7 @@ impl Role {
         )
             .bind(self.id)
             .bind(permission_name);
-        Ok(db.fetch_one(query).await?.is_some())
+        Ok(db.fetch_one_sql(query).await?.is_some())
     }
 }
 

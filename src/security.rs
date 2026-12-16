@@ -19,12 +19,12 @@ pub mod email_verification {
     ) -> toxi_db::Result<String> {
         let token = generate_token();
 
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "UPDATE users SET verification_token = ? WHERE id = ?"
         )
             .bind(&token)
             .bind(user_id);
-        db.execute_query(query).await?;
+        db.execute_sql(query).await?;
         
         Ok(token)
     }
@@ -34,12 +34,12 @@ pub mod email_verification {
         db: &D,
         token: &str,
     ) -> toxi_db::Result<bool> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "UPDATE users SET email_verified = 1, verification_token = NULL
              WHERE verification_token = ?"
         )
             .bind(token);
-        let rows = db.execute_query(query).await?;
+        let rows = db.execute_sql(query).await?;
         Ok(rows > 0)
     }
     
@@ -48,11 +48,11 @@ pub mod email_verification {
         db: &D,
         user_id: i64,
     ) -> toxi_db::Result<bool> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT email_verified FROM users WHERE id = ?"
         )
             .bind(user_id);
-        let row = db.fetch_one(query).await?;
+        let row = db.fetch_one_sql(query).await?;
         
         if let Some(row) = row {
             let verified: i64 = row.try_get("email_verified").unwrap_or(0);
@@ -84,7 +84,7 @@ pub mod password_reset {
         let now = chrono::Utc::now().timestamp();
         let expires_at = now + 3600; // 1 hour
         
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "INSERT INTO password_reset_tokens (user_id, token, expires_at, created_at)
              VALUES (?, ?, ?, ?)"
         )
@@ -92,7 +92,7 @@ pub mod password_reset {
             .bind(&token)
             .bind(expires_at)
             .bind(now);
-        db.execute_query(query).await?;
+        db.execute_sql(query).await?;
         
         Ok(token)
     }
@@ -104,14 +104,14 @@ pub mod password_reset {
     ) -> toxi_db::Result<Option<i64>> {
         let now = chrono::Utc::now().timestamp();
 
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT user_id FROM password_reset_tokens
              WHERE token = ? AND expires_at > ?"
         )
             .bind(token)
             .bind(now);
 
-        let row = db.fetch_one(query).await?;
+        let row = db.fetch_one_sql(query).await?;
         
         if let Some(row) = row {
             let user_id: i64 = row.try_get("user_id").unwrap_or(0);
@@ -126,11 +126,11 @@ pub mod password_reset {
         db: &D,
         token: &str,
     ) -> toxi_db::Result<()> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "DELETE FROM password_reset_tokens WHERE token = ?"
         )
             .bind(token);
-        db.execute_query(query).await?;
+        db.execute_sql(query).await?;
         Ok(())
     }
     
@@ -139,11 +139,11 @@ pub mod password_reset {
         db: &D,
     ) -> toxi_db::Result<()> {
         let now = chrono::Utc::now().timestamp();
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "DELETE FROM password_reset_tokens WHERE expires_at < ?"
         )
             .bind(now);
-        db.execute_query(query).await?;
+        db.execute_sql(query).await?;
         Ok(())
     }
 }
@@ -168,13 +168,13 @@ pub mod two_factor {
         user_id: i64,
         secret: &str,
     ) -> toxi_db::Result<()> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "UPDATE users SET two_factor_secret = ?, two_factor_enabled = 1
              WHERE id = ?"
         )
             .bind(secret)
             .bind(user_id);
-        db.execute_query(query).await?;
+        db.execute_sql(query).await?;
         Ok(())
     }
     
@@ -183,12 +183,12 @@ pub mod two_factor {
         db: &D,
         user_id: i64,
     ) -> toxi_db::Result<()> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "UPDATE users SET two_factor_secret = NULL, two_factor_enabled = 0
              WHERE id = ?"
         )
             .bind(user_id);
-        db.execute_query(query).await?;
+        db.execute_sql(query).await?;
         Ok(())
     }
     
@@ -219,12 +219,12 @@ pub mod two_factor {
         db: &D,
         user_id: i64,
     ) -> toxi_db::Result<Option<String>> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT two_factor_secret, two_factor_enabled FROM users WHERE id = ?"
         )
             .bind(user_id);
 
-        let row = db.fetch_one(query).await?;
+        let row = db.fetch_one_sql(query).await?;
         
         if let Some(row) = row {
             let enabled: i64 = row.try_get("two_factor_enabled").unwrap_or(0);

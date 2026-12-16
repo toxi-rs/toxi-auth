@@ -44,7 +44,7 @@ impl ApiKey {
         let key_hash = Self::hash_key(&key);
         let now = chrono::Utc::now().timestamp();
         
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "INSERT INTO api_keys (user_id, key_hash, name, expires_at, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?)"
         )
@@ -55,14 +55,14 @@ impl ApiKey {
             .bind(now)
             .bind(now);
 
-        db.execute_query(query).await?;
+        db.execute_sql(query).await?;
         
         // Retrieve the created key
-        let get_query = toxi_db::sqlx::query(
+        let get_query = toxi_db::query(
             "SELECT * FROM api_keys WHERE key_hash = ?"
         )
             .bind(&key_hash);
-        let row = db.fetch_one(get_query).await?
+        let row = db.fetch_one_sql(get_query).await?
             .ok_or_else(|| sqlx::Error::RowNotFound)?;
         
         let api_key = ApiKey::from_row(&row)?;
@@ -77,7 +77,7 @@ impl ApiKey {
         let key_hash = Self::hash_key(key);
         let now = chrono::Utc::now().timestamp();
         
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT * FROM api_keys
              WHERE key_hash = ?
              AND (expires_at IS NULL OR expires_at > ?)"
@@ -85,7 +85,7 @@ impl ApiKey {
             .bind(&key_hash)
             .bind(now);
 
-        let row = db.fetch_one(query).await?;
+        let row = db.fetch_one_sql(query).await?;
         
         match row {
             Some(row) => {
@@ -99,12 +99,12 @@ impl ApiKey {
                     .map(|t| now - t > 300)
                     .unwrap_or(true);
                 if stale {
-                    let update_query = toxi_db::sqlx::query(
+                    let update_query = toxi_db::query(
                         "UPDATE api_keys SET last_used_at = ? WHERE id = ?"
                     )
                         .bind(now)
                         .bind(api_key.id);
-                    let _ = db.execute_query(update_query).await;
+                    let _ = db.execute_sql(update_query).await;
                     api_key.last_used_at = Some(now);
                 }
 
@@ -120,12 +120,12 @@ impl ApiKey {
         key_id: i64,
         user_id: i64,
     ) -> toxi_db::Result<bool> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "DELETE FROM api_keys WHERE id = ? AND user_id = ?"
         )
             .bind(key_id)
             .bind(user_id);
-        let rows = db.execute_query(query).await?;
+        let rows = db.execute_sql(query).await?;
         Ok(rows > 0)
     }
     
@@ -134,12 +134,12 @@ impl ApiKey {
         db: &D,
         user_id: i64,
     ) -> toxi_db::Result<Vec<ApiKey>> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT * FROM api_keys WHERE user_id = ? ORDER BY created_at DESC"
         )
             .bind(user_id);
 
-        let rows = db.fetch_all(query).await?;
+        let rows = db.fetch_all_sql(query).await?;
         let mut keys = Vec::new();
         
         for row in rows {

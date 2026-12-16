@@ -27,7 +27,7 @@ impl RequireRole {
             .ok_or_else(|| Error::Unauthorized("User not authenticated".to_string()))?;
 
         // Check if user has the required role
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT 1 FROM roles r
              INNER JOIN user_roles ur ON r.id = ur.role_id
              WHERE ur.user_id = ? AND r.name = ?
@@ -36,7 +36,7 @@ impl RequireRole {
             .bind(*user_id)
             .bind(&self.role_name);
 
-        let row = self.db.fetch_one(query).await
+        let row = self.db.fetch_one_sql(query).await
             .map_err(|_| Error::InternalServerError("Database error".to_string()))?;
 
         Ok(row.is_some())
@@ -66,7 +66,7 @@ impl RequirePermission {
             .ok_or_else(|| Error::Unauthorized("User not authenticated".to_string()))?;
         
         // Check if user has the required permission through any of their roles
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT 1 FROM permissions p
              INNER JOIN role_permissions rp ON p.id = rp.permission_id
              INNER JOIN user_roles ur ON rp.role_id = ur.role_id
@@ -76,7 +76,7 @@ impl RequirePermission {
             .bind(*user_id)
             .bind(&self.permission_name);
 
-        let row = self.db.fetch_one(query).await
+        let row = self.db.fetch_one_sql(query).await
             .map_err(|_| Error::InternalServerError("Database error".to_string()))?;
 
         Ok(row.is_some())
@@ -96,7 +96,7 @@ impl AuthorizationService {
     
     /// Check if user has a specific role
     pub async fn user_has_role(&self, user_id: i64, role_name: &str) -> toxi_db::Result<bool> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT COUNT(*) as count FROM user_roles ur
              INNER JOIN roles r ON ur.role_id = r.id
              WHERE ur.user_id = ? AND r.name = ?"
@@ -104,7 +104,7 @@ impl AuthorizationService {
             .bind(user_id)
             .bind(role_name);
 
-        let row = self.db.fetch_one(query).await?;
+        let row = self.db.fetch_one_sql(query).await?;
         Ok(row
             .and_then(|r| r.try_get::<i64, _>("count").ok())
             .unwrap_or(0) > 0)
@@ -112,7 +112,7 @@ impl AuthorizationService {
     
     /// Check if user has a specific permission
     pub async fn user_can(&self, user_id: i64, permission_name: &str) -> toxi_db::Result<bool> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT COUNT(*) as count FROM permissions p
              INNER JOIN role_permissions rp ON p.id = rp.permission_id
              INNER JOIN user_roles ur ON rp.role_id = ur.role_id
@@ -121,7 +121,7 @@ impl AuthorizationService {
             .bind(user_id)
             .bind(permission_name);
 
-        let row = self.db.fetch_one(query).await?;
+        let row = self.db.fetch_one_sql(query).await?;
         Ok(row
             .and_then(|r| r.try_get::<i64, _>("count").ok())
             .unwrap_or(0) > 0)
@@ -131,14 +131,14 @@ impl AuthorizationService {
     pub async fn user_roles(&self, user_id: i64) -> toxi_db::Result<Vec<Role>> {
         use toxi_db::sqlx::FromRow;
         
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT r.* FROM roles r
              INNER JOIN user_roles ur ON r.id = ur.role_id
              WHERE ur.user_id = ?"
         )
             .bind(user_id);
 
-        let rows = self.db.fetch_all(query).await?;
+        let rows = self.db.fetch_all_sql(query).await?;
         let mut roles = Vec::new();
         
         for row in rows {
@@ -152,7 +152,7 @@ impl AuthorizationService {
     pub async fn user_permissions(&self, user_id: i64) -> toxi_db::Result<Vec<Permission>> {
         use toxi_db::sqlx::FromRow;
         
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "SELECT DISTINCT p.* FROM permissions p
              INNER JOIN role_permissions rp ON p.id = rp.permission_id
              INNER JOIN user_roles ur ON rp.role_id = ur.role_id
@@ -160,7 +160,7 @@ impl AuthorizationService {
         )
             .bind(user_id);
 
-        let rows = self.db.fetch_all(query).await?;
+        let rows = self.db.fetch_all_sql(query).await?;
         let mut permissions = Vec::new();
         
         for row in rows {
@@ -173,31 +173,31 @@ impl AuthorizationService {
     /// Assign role to user
     pub async fn assign_role(&self, user_id: i64, role_id: i64) -> toxi_db::Result<()> {
         // Use SELECT before INSERT for backend portability.
-        let exists_query = toxi_db::sqlx::query(
+        let exists_query = toxi_db::query(
             "SELECT 1 FROM user_roles WHERE user_id = ? AND role_id = ? LIMIT 1"
         )
             .bind(user_id)
             .bind(role_id);
 
-        if self.db.fetch_one(exists_query).await?.is_none() {
-            let insert_query = toxi_db::sqlx::query(
+        if self.db.fetch_one_sql(exists_query).await?.is_none() {
+            let insert_query = toxi_db::query(
                 "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)"
             )
                 .bind(user_id)
                 .bind(role_id);
-            self.db.execute_query(insert_query).await?;
+            self.db.execute_sql(insert_query).await?;
         }
         Ok(())
     }
     
     /// Remove role from user
     pub async fn remove_role(&self, user_id: i64, role_id: i64) -> toxi_db::Result<()> {
-        let query = toxi_db::sqlx::query(
+        let query = toxi_db::query(
             "DELETE FROM user_roles WHERE user_id = ? AND role_id = ?"
         )
             .bind(user_id)
             .bind(role_id);
-        self.db.execute_query(query).await?;
+        self.db.execute_sql(query).await?;
         Ok(())
     }
 }

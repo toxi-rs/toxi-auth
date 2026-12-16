@@ -1,36 +1,6 @@
+use toxi_db::Database;
 use toxi_auth::{ApiKey, ApiKeyMiddleware};
-use toxi_db::{Database, DatabaseType, DbTransaction, Result};
-use async_trait::async_trait;
-use sqlx::any::AnyRow;
 use std::sync::Arc;
-
-#[derive(Debug)]
-struct MockDb;
-
-#[async_trait]
-impl Database for MockDb {
-    fn db_type(&self) -> DatabaseType { DatabaseType::Sqlite }
-    async fn execute(&self, _query: &str) -> Result<u64> { Ok(1) }
-    async fn query(&self, _query: &str) -> Result<Vec<AnyRow>> { Ok(vec![]) }
-    async fn query_one(&self, _query: &str) -> Result<Option<AnyRow>> { Ok(None) }
-    async fn ping(&self) -> Result<()> { Ok(()) }
-    async fn begin_transaction(&self) -> Result<DbTransaction> { unimplemented!() }
-    
-    async fn execute_query<'q>(&self, _query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>) -> Result<u64> {
-        Ok(1)
-    }
-    async fn fetch_all<'q>(&self, _query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>) -> Result<Vec<AnyRow>> { Ok(vec![]) }
-    async fn fetch_one<'q>(&self, _query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>) -> Result<Option<AnyRow>> { Ok(None) }
-    fn inspector(&self) -> Box<dyn toxi_db::DbInspector> {
-        struct MockInspector;
-        #[async_trait]
-        impl toxi_db::DbInspector for MockInspector {
-            async fn get_table_schema(&self, _table_name: &str) -> Result<Option<toxi_db::TableSchema>> { Ok(None) }
-            async fn list_tables(&self) -> Result<Vec<String>> { Ok(vec![]) }
-        }
-        Box::new(MockInspector)
-    }
-}
 
 #[test]
 fn test_api_key_generation() {
@@ -66,16 +36,27 @@ fn test_api_key_hashing() {
     assert_ne!(hash1, hash3);
 }
 
+/// A real SQLite database with the table the api-key queries expect.
+async fn api_key_db() -> toxi_db::DbPool {
+    let db = toxi_db::DbPool::connect("sqlite::memory:").await.expect("connect");
+    db.execute(
+        "CREATE TABLE api_keys (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, \
+         name VARCHAR(100) NOT NULL, key_hash VARCHAR(255) NOT NULL, prefix VARCHAR(16) NOT NULL, \
+         last_used_at INTEGER, expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0, \
+         created_at INTEGER NOT NULL DEFAULT 0)",
+    )
+    .await
+    .expect("create api_keys");
+    db
+}
+
 #[tokio::test]
-async fn test_api_key_middleware() {
-    let db = Arc::new(MockDb);
-    let _middleware = ApiKeyMiddleware::new(db);
-    
-    // In a real integration test with database, we would test:
-    // - Key extraction from headers
-    // - Key verification
-    // - User ID injection into request extensions
-    
-    // For now, just verify it compiles and instantiates
-    assert!(true);
+async fn a_middleware_can_be_built_over_a_real_database() {
+    // This used to build the middleware and then assert!(true), which said
+    // nothing. At minimum the table it reads has to be reachable.
+    let db = Arc::new(api_key_db().await);
+    let _middleware = ApiKeyMiddleware::new(db.clone());
+
+    let rows = db.query("SELECT * FROM api_keys").await.expect("query");
+    assert!(rows.is_empty(), "a fresh table has no keys in it");
 }
