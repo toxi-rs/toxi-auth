@@ -98,18 +98,40 @@ impl Default for InMemorySessionStore {
     }
 }
 
+/// Sweep expired sessions once the store holds at least this many.
+const PURGE_THRESHOLD: usize = 1024;
+
 #[async_trait]
 impl SessionStore for InMemorySessionStore {
     async fn create(&self, session: Session) -> Result<String> {
         let session_id = session.id.clone();
         let mut sessions = self.sessions.write().await;
+        // Expired sessions are dropped on read, but only the ones that are
+        // asked for. Nothing asks for a session whose owner never comes back,
+        // so sweep while the write lock is already held.
+        if sessions.len() >= PURGE_THRESHOLD {
+            sessions.retain(|_, s| !s.is_expired());
+        }
         sessions.insert(session_id.clone(), Arc::new(session));
         Ok(session_id)
     }
 
     async fn get(&self, session_id: &str) -> Result<Option<Arc<Session>>> {
-        let sessions = self.sessions.read().await;
-        Ok(sessions.get(session_id).cloned())
+        {
+            let sessions = self.sessions.read().await;
+            match sessions.get(session_id) {
+                None => return Ok(None),
+                Some(session) if !session.is_expired() => return Ok(Some(session.clone())),
+                // Expired: fall through and take the write lock to remove it.
+                Some(_) => {}
+            }
+        }
+
+        let mut sessions = self.sessions.write().await;
+        if sessions.get(session_id).is_some_and(|s| s.is_expired()) {
+            sessions.remove(session_id);
+        }
+        Ok(None)
     }
 
     async fn update(&self, session: Session) -> Result<()> {
@@ -267,5 +289,44 @@ impl SessionManager {
     /// Remove a session from the backing store.
     pub async fn delete(&self, session_id: &str) -> Result<()> {
         self.store.delete(session_id).await
+    }
+}
+
+#[cfg(test)]
+mod expiry {
+    use super::*;
+
+    fn expired_session(id: &str) -> Session {
+        let mut session = Session::new("user-1".to_string(), 3600);
+        session.id = id.to_string();
+        session.expires_at = 1; // 1970
+        session
+    }
+
+    #[tokio::test]
+    async fn an_expired_session_is_not_returned() {
+        let store = InMemorySessionStore::new();
+        store.create(expired_session("stale")).await.unwrap();
+
+        assert!(
+            store.get("stale").await.unwrap().is_none(),
+            "an expired session was accepted, so a stolen cookie never stops working"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_live_session_is_returned() {
+        let store = InMemorySessionStore::new();
+        let live = Session::new("user-1".to_string(), 3600);
+        let id = store.create(live).await.unwrap();
+        assert!(store.get(&id).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn reading_an_expired_session_drops_it() {
+        let store = InMemorySessionStore::new();
+        store.create(expired_session("stale")).await.unwrap();
+        let _ = store.get("stale").await.unwrap();
+        assert!(store.sessions.read().await.get("stale").is_none());
     }
 }

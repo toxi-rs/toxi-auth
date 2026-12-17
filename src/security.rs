@@ -114,7 +114,10 @@ pub mod password_reset {
         let row = db.fetch_one_sql(query).await?;
         
         if let Some(row) = row {
-            let user_id: i64 = row.try_get("user_id").unwrap_or(0);
+            // Not unwrap_or(0): a column that cannot be read is an error, and
+            // treating it as user 0 hands the caller a valid reset for
+            // whoever that is.
+            let user_id: i64 = row.try_get("user_id")?;
             Ok(Some(user_id))
         } else {
             Ok(None)

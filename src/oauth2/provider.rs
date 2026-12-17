@@ -116,7 +116,10 @@ impl OAuth2Provider {
         let client = clients.get(&req.client_id)
             .ok_or(AuthError::InvalidCredentials)?;
 
-        if client.client_secret != req.client_secret {
+        // Constant time: `!=` on strings stops at the first byte that
+        // differs, so the time it takes to answer tells a caller how much of
+        // a guessed secret was right, one byte at a time.
+        if !secrets_match(&client.client_secret, &req.client_secret) {
             return Err(AuthError::InvalidCredentials);
         }
 
@@ -165,5 +168,29 @@ impl OAuth2Provider {
 impl Default for OAuth2Provider {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Compare two secrets without leaking where they stop matching.
+///
+/// Lengths are compared first and in the clear: that a secret is a different
+/// length is not usable the way a matching prefix is.
+fn secrets_match(a: &str, b: &str) -> bool {
+    use subtle::ConstantTimeEq;
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && bool::from(a.ct_eq(b))
+}
+
+#[cfg(test)]
+mod secret_comparison {
+    use super::secrets_match;
+
+    #[test]
+    fn it_matches_only_the_same_secret() {
+        assert!(secrets_match("s3cret", "s3cret"));
+        assert!(!secrets_match("s3cret", "s3crew"));
+        assert!(!secrets_match("s3cret", "s3cre"));
+        assert!(!secrets_match("", "x"));
+        assert!(secrets_match("", ""));
     }
 }

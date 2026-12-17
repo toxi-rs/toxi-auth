@@ -12,6 +12,9 @@ keywords = ["auth", "authentication", "authorization", "jwt", "oauth2"]
 categories = ["authentication", "web-programming"]
 
 [dependencies]
+# Constant-time comparison for secrets. Already in the tree via argon2;
+# declared so the comparison does not depend on a transitive dependency.
+subtle = "2.6"
 argon2 = "0.5"
 async-trait = "0.1.89"
 toxi-db = { version = "3" }
