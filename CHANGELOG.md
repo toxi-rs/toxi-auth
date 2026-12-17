@@ -4,6 +4,11 @@ Per-crate history extracted from the monolith changelog
 ([meshackbahati/toxi](https://github.com/meshackbahati/toxi/blob/main/CHANGELOG.md)),
 which remains the full documentation hub.
 
+## 3.2.0 - 2026-12-17
+
+- Twenty-seven queries across sign-in, API keys, RBAC and email verification went through `execute_query` / `fetch_one` / `fetch_all`, which hand SQL to the backend untranslated. Every `?` placeholder in the auth layer would have failed on PostgreSQL. They go through `toxi_db::query` and the `_sql` methods now.
+- The authorization service is tested against a real database rather than a mock whose `execute` returned `Ok(1)` for everything.
+
 ## [3.2.0] - 2026-09-28
 
 - **toxi-auth** (`3.2.0`): password hashes use a fresh random salt per
