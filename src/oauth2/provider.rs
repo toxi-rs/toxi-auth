@@ -123,6 +123,14 @@ impl OAuth2Provider {
             return Err(AuthError::InvalidCredentials);
         }
 
+        // The code was issued to one client. Without this, a second client
+        // with its own valid secret can redeem the first one's code, which
+        // is RFC 6749 4.1.3's requirement that the code match the client it
+        // was issued to.
+        if grant.client_id != req.client_id {
+            return Err(AuthError::InvalidCredentials);
+        }
+
         // Validate redirect URI
         if let Some(redirect_uri) = req.redirect_uri {
             if grant.redirect_uri != redirect_uri {

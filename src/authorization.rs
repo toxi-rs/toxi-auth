@@ -19,7 +19,13 @@ impl RequireRole {
         }
     }
     
-    /// Check whether the authenticated user has the required role.
+    /// Whether the authenticated user has the required role.
+    ///
+    /// This answers the question, it does not act on the answer.
+    /// `guard.check(&req).await?;` compiles and throws away a `false`, which
+    /// reads like a check and is not one. Use [`require`](Self::require)
+    /// unless you mean to branch on the result yourself.
+    #[must_use = "this only reports whether the role is held; use require() to refuse the request"]
     pub async fn check(&self, req: &ToxiRequest) -> ToxiResult<bool> {
         // Get user_id from request extensions (set by auth middleware)
         let user_id = req.extensions()
@@ -41,6 +47,22 @@ impl RequireRole {
 
         Ok(row.is_some())
     }
+
+    /// Refuse the request unless the user holds the role.
+    ///
+    /// `Ok(())` means the role is held. Anything else is an error you should
+    /// return, so `guard.require(&req).await?;` is the whole check.
+    pub async fn require(&self, req: &ToxiRequest) -> ToxiResult<()> {
+        if self.check(req).await? {
+            Ok(())
+        } else {
+            Err(Error::Forbidden(format!(
+                "requires the {} role",
+                self.role_name
+            )))
+        }
+    }
+
 }
 
 /// Middleware to require a specific permission
@@ -58,7 +80,11 @@ impl RequirePermission {
         }
     }
 
-    /// Check whether the authenticated user has the required permission.
+    /// Whether the authenticated user has the required permission.
+    ///
+    /// This answers the question, it does not act on the answer. Use
+    /// [`require`](Self::require) to refuse a request that lacks it.
+    #[must_use = "this only reports whether the permission is held; use require() to refuse the request"]
     pub async fn check(&self, req: &ToxiRequest) -> ToxiResult<bool> {
         // Get user_id from request extensions
         let user_id = req.extensions()
@@ -81,6 +107,22 @@ impl RequirePermission {
 
         Ok(row.is_some())
     }
+
+    /// Refuse the request unless the user holds the permission.
+    ///
+    /// `Ok(())` means the permission is held, so
+    /// `guard.require(&req).await?;` is the whole check.
+    pub async fn require(&self, req: &ToxiRequest) -> ToxiResult<()> {
+        if self.check(req).await? {
+            Ok(())
+        } else {
+            Err(Error::Forbidden(format!(
+                "requires the {} permission",
+                self.permission_name
+            )))
+        }
+    }
+
 }
 
 /// Utility functions for authorization checks
