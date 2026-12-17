@@ -1,3 +1,11 @@
+//! Session types and storage backends.
+//!
+//! Breaking change: stores look sessions up by the SHA-256 of the id, and
+//! what Redis holds carries the hash in place of the id, so a dump of the
+//! store yields nothing replayable. Sessions written by an earlier version do
+//! not resolve; see [`RedisSessionStore::with_legacy_lookup`] for reading
+//! them once.
+
 use async_trait::async_trait;
 
 use serde::{Deserialize, Serialize};
@@ -65,6 +73,14 @@ impl Session {
     }
 }
 
+/// The key a session is stored under: the id itself is a bearer credential.
+fn lookup_key(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(session_id.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
 /// Session storage trait
 #[async_trait]
 pub trait SessionStore: Send + Sync {
@@ -105,19 +121,21 @@ const PURGE_THRESHOLD: usize = 1024;
 impl SessionStore for InMemorySessionStore {
     async fn create(&self, session: Session) -> Result<String> {
         let session_id = session.id.clone();
+        let key = lookup_key(&session_id);
         let mut sessions = self.sessions.write().await;
         // Nobody reads the sessions of users who never return.
         if sessions.len() >= PURGE_THRESHOLD {
             sessions.retain(|_, s| !s.is_expired());
         }
-        sessions.insert(session_id.clone(), Arc::new(session));
+        sessions.insert(key, Arc::new(session));
         Ok(session_id)
     }
 
     async fn get(&self, session_id: &str) -> Result<Option<Arc<Session>>> {
+        let key = lookup_key(session_id);
         {
             let sessions = self.sessions.read().await;
-            match sessions.get(session_id) {
+            match sessions.get(&key) {
                 None => return Ok(None),
                 Some(session) if !session.is_expired() => return Ok(Some(session.clone())),
                 // Expired: fall through and take the write lock to remove it.
@@ -126,21 +144,22 @@ impl SessionStore for InMemorySessionStore {
         }
 
         let mut sessions = self.sessions.write().await;
-        if sessions.get(session_id).is_some_and(|s| s.is_expired()) {
-            sessions.remove(session_id);
+        if sessions.get(&key).is_some_and(|s| s.is_expired()) {
+            sessions.remove(&key);
         }
         Ok(None)
     }
 
     async fn update(&self, session: Session) -> Result<()> {
+        let key = lookup_key(&session.id);
         let mut sessions = self.sessions.write().await;
-        sessions.insert(session.id.clone(), Arc::new(session));
+        sessions.insert(key, Arc::new(session));
         Ok(())
     }
 
     async fn delete(&self, session_id: &str) -> Result<()> {
         let mut sessions = self.sessions.write().await;
-        sessions.remove(session_id);
+        sessions.remove(&lookup_key(session_id));
         Ok(())
     }
 
@@ -156,6 +175,7 @@ impl SessionStore for InMemorySessionStore {
 pub struct RedisSessionStore {
     client: Client,
     prefix: String,
+    legacy_lookup: bool,
 }
 
 impl RedisSessionStore {
@@ -163,14 +183,29 @@ impl RedisSessionStore {
     pub fn new(url: &str, prefix: &str) -> Result<Self> {
         let client = Client::open(url)
             .map_err(|e| AuthError::HashError(e.to_string()))?;
-        
+
         Ok(Self {
             client,
             prefix: prefix.to_string(),
+            legacy_lookup: false,
         })
     }
 
+    /// Also read sessions written under the raw id by an earlier version,
+    /// rewriting each one under its hash as it is read.
+    ///
+    /// A migration aid, not a setting to keep: while it is on, the old keys
+    /// remain readable credentials. Turn it off once the sessions written
+    /// before the upgrade have expired.
+    pub fn with_legacy_lookup(url: &str, prefix: &str) -> Result<Self> {
+        Ok(Self { legacy_lookup: true, ..Self::new(url, prefix)? })
+    }
+
     fn session_key(&self, session_id: &str) -> String {
+        format!("{}:{}", self.prefix, lookup_key(session_id))
+    }
+
+    fn legacy_key(&self, session_id: &str) -> String {
         format!("{}:{}", self.prefix, session_id)
     }
 }
@@ -181,12 +216,14 @@ impl SessionStore for RedisSessionStore {
         let session_id = session.id.clone();
         let key = self.session_key(&session_id);
         let ttl = session.expires_at - session.created_at;
-        
+
         let mut conn = self.client.get_multiplexed_async_connection()
             .await
             .map_err(|e| AuthError::HashError(e.to_string()))?;
-        
-        let data = serde_json::to_string(&session)
+
+        let mut stored = session;
+        stored.id = lookup_key(&session_id);
+        let data = serde_json::to_string(&stored)
             .map_err(|e| AuthError::HashError(e.to_string()))?;
         
         let _: () = conn.set_ex(&key, data, ttl)
@@ -203,17 +240,33 @@ impl SessionStore for RedisSessionStore {
             .await
             .map_err(|e| AuthError::HashError(e.to_string()))?;
         
-        let result: Option<String> = conn.get(&key)
+        let mut result: Option<String> = conn.get(&key)
             .await
             .map_err(|e| AuthError::HashError(e.to_string()))?;
-        
-        if let Some(data) = result {
-            let session: Session = serde_json::from_str(&data)
+
+        let mut from_legacy = false;
+        if result.is_none() && self.legacy_lookup {
+            result = conn.get(&self.legacy_key(session_id))
+                .await
                 .map_err(|e| AuthError::HashError(e.to_string()))?;
+            from_legacy = result.is_some();
+        }
+
+        if let Some(data) = result {
+            let mut session: Session = serde_json::from_str(&data)
+                .map_err(|e| AuthError::HashError(e.to_string()))?;
+            // Stored hashed; the caller holds the only copy of the id.
+            session.id = session_id.to_string();
 
             if session.is_expired() {
                 self.delete(session_id).await?;
                 return Ok(None);
+            }
+
+            if from_legacy {
+                self.create(session.clone()).await?;
+                let _: std::result::Result<(), _> =
+                    conn.del(&self.legacy_key(session_id)).await;
             }
 
             Ok(Some(Arc::new(session)))
@@ -325,6 +378,40 @@ mod expiry {
         let store = InMemorySessionStore::new();
         store.create(expired_session("stale")).await.unwrap();
         let _ = store.get("stale").await.unwrap();
-        assert!(store.sessions.read().await.get("stale").is_none());
+        assert!(store.sessions.read().await.get(&lookup_key("stale")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod at_rest {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_store_is_not_keyed_by_the_cookie_value() {
+        let store = InMemorySessionStore::new();
+        let id = store.create(Session::new("user-1".to_string(), 3600)).await.unwrap();
+
+        assert!(
+            store.sessions.read().await.get(&id).is_none(),
+            "the session id is in the store verbatim, so a read of it is a takeover"
+        );
+        assert!(store.get(&id).await.unwrap().is_some(), "the session still resolves");
+    }
+
+    #[tokio::test]
+    async fn a_hashed_lookup_still_updates_and_deletes() {
+        let store = InMemorySessionStore::new();
+        let mut session = Session::new("user-1".to_string(), 3600);
+        let id = store.create(session.clone()).await.unwrap();
+
+        session.set_data("theme".to_string(), serde_json::json!("dark"));
+        store.update(session).await.unwrap();
+        assert_eq!(
+            store.get(&id).await.unwrap().unwrap().get_data("theme"),
+            Some(&serde_json::json!("dark"))
+        );
+
+        store.delete(&id).await.unwrap();
+        assert!(store.get(&id).await.unwrap().is_none());
     }
 }
