@@ -2613,7 +2613,9 @@ dependencies = [
 
 [[package]]
 name = "toxi-config"
-version = "3.2.0"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b35a35725946a5806df281fcc900ef977afa7f3411884d528592eaa61813f8d2"
 dependencies = [
  "dotenv",
  "notify",
@@ -2634,6 +2636,7 @@ dependencies = [
  "cookie",
  "futures-util",
  "http 1.4.0",
+ "http-body",
  "http-body-util",
  "hyper",
  "hyper-tungstenite",
@@ -2674,6 +2677,8 @@ dependencies = [
 [[package]]
 name = "toxi-macros"
 version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff112a183be926e8b9e8c1e3f0ed1721fc08cbf234a1e1dd8e357b74b67163cb"
 dependencies = [
  "proc-macro2",
  "quote",
