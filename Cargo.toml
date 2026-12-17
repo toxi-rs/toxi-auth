@@ -34,11 +34,3 @@ sha2 = "0.10"
 hex = "0.4"
 totp-rs = "5.6"
 urlencoding = "2.1"
-
-# Local development builds against the tree, not the registry. A patch
-# section only applies when this crate is the root being built, so it does
-# not follow the crate into anyone else's build - unlike a path on the
-# dependency itself, which makes the crate unusable as a git dependency.
-[patch.crates-io]
-toxi-core = { path = "../toxi-core" }
-toxi-db = { path = "../toxi-db" }
