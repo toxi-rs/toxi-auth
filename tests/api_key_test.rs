@@ -36,27 +36,68 @@ fn test_api_key_hashing() {
     assert_ne!(hash1, hash3);
 }
 
-/// A real SQLite database with the table the api-key queries expect.
-async fn api_key_db() -> toxi_db::DbPool {
+#[tokio::test]
+async fn a_middleware_can_be_built_over_a_real_database() {
+    // This used to build the middleware and then assert!(true), which said
+    // nothing. At minimum the table it reads has to be reachable.
+    let db = Arc::new(keys_db().await);
+    let _middleware = ApiKeyMiddleware::new(db.clone());
+
+    let rows = db.query("SELECT * FROM api_keys").await.expect("query");
+    assert!(rows.is_empty(), "a fresh table has no keys in it");
+}
+
+/// A real SQLite database with the table the api-key queries read back.
+async fn keys_db() -> toxi_db::DbPool {
     let db = toxi_db::DbPool::connect("sqlite::memory:").await.expect("connect");
     db.execute(
         "CREATE TABLE api_keys (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, \
-         name VARCHAR(100) NOT NULL, key_hash VARCHAR(255) NOT NULL, prefix VARCHAR(16) NOT NULL, \
-         last_used_at INTEGER, expires_at INTEGER, revoked INTEGER NOT NULL DEFAULT 0, \
-         created_at INTEGER NOT NULL DEFAULT 0)",
+         key_hash VARCHAR(255) NOT NULL, name VARCHAR(100) NOT NULL, \
+         last_used_at INTEGER, expires_at INTEGER, created_at INTEGER NOT NULL, \
+         updated_at INTEGER NOT NULL)",
     )
     .await
     .expect("create api_keys");
     db
 }
 
-#[tokio::test]
-async fn a_middleware_can_be_built_over_a_real_database() {
-    // This used to build the middleware and then assert!(true), which said
-    // nothing. At minimum the table it reads has to be reachable.
-    let db = Arc::new(api_key_db().await);
-    let _middleware = ApiKeyMiddleware::new(db.clone());
+fn request_with_query(key: &str) -> toxi_core::ToxiRequest {
+    let mut req = toxi_core::ToxiRequest::new(Default::default());
+    *req.uri_mut() = format!("/items?api_key={}", key).parse().expect("uri");
+    req
+}
 
-    let rows = db.query("SELECT * FROM api_keys").await.expect("query");
-    assert!(rows.is_empty(), "a fresh table has no keys in it");
+fn request_with_header(key: &str) -> toxi_core::ToxiRequest {
+    let mut req = toxi_core::ToxiRequest::new(Default::default());
+    *req.uri_mut() = "/items".parse().expect("uri");
+    req.headers_mut().insert("x-api-key", key.parse().expect("header"));
+    req
+}
+
+#[tokio::test]
+async fn a_key_in_the_query_string_is_refused_by_default() {
+    let db = Arc::new(keys_db().await);
+    let (_, key) = ApiKey::create_for_user(&*db, 7, "ci", None).await.expect("create key");
+    let middleware = ApiKeyMiddleware::new(db);
+
+    assert!(
+        middleware.authenticate(&mut request_with_query(&key)).await.is_err(),
+        "a key read from the query string ends up in access logs and Referer headers"
+    );
+    assert_eq!(
+        middleware.authenticate(&mut request_with_header(&key)).await.expect("header auth"),
+        7
+    );
+}
+
+#[tokio::test]
+async fn the_query_string_still_works_when_it_is_opted_into() {
+    let db = Arc::new(keys_db().await);
+    let (_, key) = ApiKey::create_for_user(&*db, 7, "legacy", None).await.expect("create key");
+    let middleware = ApiKeyMiddleware::new(db).allow_query_param();
+
+    assert_eq!(
+        middleware.authenticate(&mut request_with_query(&key)).await.expect("query auth"),
+        7
+    );
 }

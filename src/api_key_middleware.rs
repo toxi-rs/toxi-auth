@@ -6,17 +6,30 @@ use crate::api_key::ApiKey;
 /// Middleware to authenticate requests using API keys
 pub struct ApiKeyMiddleware {
     db: Arc<dyn Database>,
+    allow_query_param: bool,
 }
 
 impl ApiKeyMiddleware {
     /// Create a new `ApiKeyMiddleware` backed by the given database.
+    ///
+    /// Keys are read from the `Authorization: Bearer` or `X-API-Key` header.
     pub fn new(db: Arc<dyn Database>) -> Self {
-        Self { db }
+        Self { db, allow_query_param: false }
+    }
+
+    /// Also accept the key as an `api_key` query parameter.
+    ///
+    /// Discouraged. A key in the URL is written to access logs, proxy and CDN
+    /// logs, browser history and the `Referer` header sent to third parties,
+    /// and RFC 6750 2.3 deprecates it. Only for clients that cannot set a
+    /// header, and treat such keys as disclosed.
+    pub fn allow_query_param(mut self) -> Self {
+        self.allow_query_param = true;
+        self
     }
     
     /// Extract and verify API key from request
     pub async fn authenticate(&self, req: &mut ToxiRequest) -> ToxiResult<i64> {
-        // Extract API key from Authorization header or query parameter
         let key = self.extract_key(req)?;
         
         // Verify the key
@@ -30,7 +43,8 @@ impl ApiKeyMiddleware {
         Ok(api_key.user_id)
     }
     
-    /// Extract API key from request headers or query string
+    /// Extract API key from the request headers, or the query string when
+    /// that has been opted into.
     fn extract_key(&self, req: &ToxiRequest) -> ToxiResult<String> {
         // Try Authorization header first (Bearer token style)
         if let Some(auth_header) = req.headers().get("authorization") {
@@ -48,17 +62,18 @@ impl ApiKeyMiddleware {
             }
         }
         
-        // Try query parameter
-        if let Some(query) = req.uri().query() {
-            for param in query.split('&') {
-                if let Some((k, v)) = param.split_once('=') {
-                    if k == "api_key" {
-                        return Ok(v.to_string());
+        if self.allow_query_param {
+            if let Some(query) = req.uri().query() {
+                for param in query.split('&') {
+                    if let Some((k, v)) = param.split_once('=') {
+                        if k == "api_key" {
+                            return Ok(v.to_string());
+                        }
                     }
                 }
             }
         }
-        
+
         Err(Error::Unauthorized("API key required".to_string()))
     }
 }
