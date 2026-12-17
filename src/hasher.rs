@@ -4,6 +4,11 @@ use argon2::{
 };
 use crate::{AuthError, Result};
 
+/// Argon2id hash of a throwaway password, at the same parameters `hash`
+/// produces, so verifying against it costs what a real verification costs.
+const DUMMY_HASH: &str =
+    "$argon2id$v=19$m=19456,t=2,p=1$S3ixV6ENKUdvjmXoRKKn+g$oPd34WfocpFOL0Ft5wVgLyX7HnPP+OokqcVX/cMuUmQ";
+
 /// Password hasher utility
 pub struct PasswordHasher;
 
@@ -37,6 +42,16 @@ impl PasswordHasher {
             Err(_) => Ok(false),
         }
     }
+
+    /// Verify against a dummy hash and return false.
+    ///
+    /// For the branch of a login where the account does not exist: skipping
+    /// the hash there answers in microseconds where a real account takes
+    /// tens of milliseconds, which is the whole user list.
+    pub fn verify_dummy(password: &str) -> Result<bool> {
+        Self::verify(password, DUMMY_HASH)?;
+        Ok(false)
+    }
 }
 
 /// Hash a password
@@ -49,9 +64,44 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool> {
     PasswordHasher::verify(password, hash)
 }
 
+/// Verify a password against the stored hash, or against a dummy one when
+/// the account was not found, so both answers take the same time.
+pub fn verify_password_or_dummy(password: &str, hash: Option<&str>) -> Result<bool> {
+    match hash {
+        Some(hash) => PasswordHasher::verify(password, hash),
+        None => PasswordHasher::verify_dummy(password),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    fn time(mut work: impl FnMut()) -> Duration {
+        let start = Instant::now();
+        work();
+        start.elapsed()
+    }
+
+    #[test]
+    fn an_unknown_user_costs_what_a_known_one_costs() {
+        let hash = hash_password("correct horse").unwrap();
+        let _ = verify_password("warmup", &hash).unwrap();
+
+        let known = time(|| {
+            assert!(!verify_password_or_dummy("wrong", Some(&hash)).unwrap());
+        });
+        let unknown = time(|| {
+            assert!(!verify_password_or_dummy("wrong", None).unwrap());
+        });
+
+        assert!(
+            unknown * 2 >= known,
+            "no such user answered in {unknown:?} against {known:?} for a wrong password, \
+             which hands out a list of valid addresses"
+        );
+    }
 
     #[test]
     fn test_hash_and_verify() {

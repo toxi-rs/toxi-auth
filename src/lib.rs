@@ -39,7 +39,7 @@ pub mod middleware;
 pub mod rbac;
 
 /// Re-exports from the `hasher` module.
-pub use hasher::{PasswordHasher, hash_password, verify_password};
+pub use hasher::{PasswordHasher, hash_password, verify_password, verify_password_or_dummy};
 /// Re-exports from the `jwt` module.
 pub use jwt::{JwtManager, create_token, verify_token, Claims};
 /// Re-export of the JWT auth middleware.
