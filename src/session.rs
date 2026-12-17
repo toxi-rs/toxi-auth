@@ -106,9 +106,7 @@ impl SessionStore for InMemorySessionStore {
     async fn create(&self, session: Session) -> Result<String> {
         let session_id = session.id.clone();
         let mut sessions = self.sessions.write().await;
-        // Expired sessions are dropped on read, but only the ones that are
-        // asked for. Nothing asks for a session whose owner never comes back,
-        // so sweep while the write lock is already held.
+        // Nobody reads the sessions of users who never return.
         if sessions.len() >= PURGE_THRESHOLD {
             sessions.retain(|_, s| !s.is_expired());
         }

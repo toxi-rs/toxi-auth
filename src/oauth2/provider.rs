@@ -116,17 +116,12 @@ impl OAuth2Provider {
         let client = clients.get(&req.client_id)
             .ok_or(AuthError::InvalidCredentials)?;
 
-        // Constant time: `!=` on strings stops at the first byte that
-        // differs, so the time it takes to answer tells a caller how much of
-        // a guessed secret was right, one byte at a time.
+        // Constant time: `!=` leaks how much of a guess was right.
         if !secrets_match(&client.client_secret, &req.client_secret) {
             return Err(AuthError::InvalidCredentials);
         }
 
-        // The code was issued to one client. Without this, a second client
-        // with its own valid secret can redeem the first one's code, which
-        // is RFC 6749 4.1.3's requirement that the code match the client it
-        // was issued to.
+        // RFC 6749 4.1.3: the code belongs to the client it was issued to.
         if grant.client_id != req.client_id {
             return Err(AuthError::InvalidCredentials);
         }
@@ -179,10 +174,8 @@ impl Default for OAuth2Provider {
     }
 }
 
-/// Compare two secrets without leaking where they stop matching.
-///
-/// Lengths are compared first and in the clear: that a secret is a different
-/// length is not usable the way a matching prefix is.
+/// Compare secrets without leaking where they diverge. Length is compared
+/// in the clear; that much is not useful the way a matching prefix is.
 fn secrets_match(a: &str, b: &str) -> bool {
     use subtle::ConstantTimeEq;
     let (a, b) = (a.as_bytes(), b.as_bytes());
