@@ -195,26 +195,44 @@ pub mod two_factor {
         Ok(())
     }
     
-    /// Verify TOTP code
+    const STEP_SECS: u64 = 30;
+    const SKEW_STEPS: u64 = 1;
+    /// Drop spent attempt records once a guard holds at least this many.
+    const PRUNE_THRESHOLD: usize = 1024;
+
+    /// Verify TOTP code.
+    ///
+    /// No replay protection and no throttling: the same code is accepted for
+    /// the whole skew window and attempts are unlimited. Use [`TotpGuard`]
+    /// for anything a user logs in with.
     pub fn verify_code(secret: &str, code: &str) -> bool {
+        matching_step(secret, code, now_secs()).is_some()
+    }
+
+    fn now_secs() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    /// The counter step the code was generated for, within the skew window.
+    fn matching_step(secret: &str, code: &str, now: u64) -> Option<u64> {
         use base64::Engine;
-        let secret_bytes = match base64::engine::general_purpose::STANDARD.decode(secret) {
-            Ok(bytes) => bytes,
-            Err(_) => return false,
-        };
-        
-        let totp = match TOTP::new(
-            Algorithm::SHA1,
-            6,
-            1,
-            30,
-            secret_bytes,
-        ) {
-            Ok(t) => t,
-            Err(_) => return false,
-        };
-        
-        totp.check_current(code).unwrap_or(false)
+        use subtle::ConstantTimeEq;
+
+        let secret_bytes = base64::engine::general_purpose::STANDARD.decode(secret).ok()?;
+        let totp = TOTP::new(Algorithm::SHA1, 6, SKEW_STEPS as u8, STEP_SECS, secret_bytes).ok()?;
+
+        let current = now / STEP_SECS;
+        let first = current.saturating_sub(SKEW_STEPS);
+        for step in first..=current + SKEW_STEPS {
+            let expected = totp.generate(step * STEP_SECS);
+            if bool::from(expected.as_bytes().ct_eq(code.as_bytes())) {
+                return Some(step);
+            }
+        }
+        None
     }
     
     /// Get user's 2FA secret
@@ -242,6 +260,99 @@ pub mod two_factor {
         Ok(None)
     }
     
+    /// Outcome of a checked TOTP code.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CodeCheck {
+        /// Valid, and this step had not been used before.
+        Accepted,
+        /// Not a valid code for any step in the window.
+        Rejected,
+        /// The step this code belongs to has already been used.
+        Replayed,
+        /// Too many attempts for this user in the current window.
+        RateLimited,
+    }
+
+    /// Replay protection and attempt throttling for TOTP codes.
+    ///
+    /// State is per process, so a deployment running several processes needs
+    /// one guard behind a shared store instead.
+    pub struct TotpGuard {
+        users: std::sync::Mutex<std::collections::HashMap<i64, Attempts>>,
+        max_attempts: u32,
+        window_secs: u64,
+    }
+
+    struct Attempts {
+        last_step: u64,
+        count: u32,
+        window_start: u64,
+    }
+
+    impl Default for TotpGuard {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl TotpGuard {
+        /// A guard allowing five attempts per user per minute.
+        pub fn new() -> Self {
+            Self::with_limit(5, 60)
+        }
+
+        /// A guard with a custom attempt budget and window.
+        pub fn with_limit(max_attempts: u32, window_secs: u64) -> Self {
+            Self {
+                users: std::sync::Mutex::new(std::collections::HashMap::new()),
+                max_attempts,
+                window_secs,
+            }
+        }
+
+        /// Check a code for a user, counting the attempt and consuming the
+        /// step it belongs to.
+        pub fn check(&self, user_id: i64, secret: &str, code: &str) -> CodeCheck {
+            let now = now_secs();
+            let mut users = self.users.lock().unwrap_or_else(|e| e.into_inner());
+
+            if users.len() >= PRUNE_THRESHOLD {
+                let current = now / STEP_SECS;
+                // Keep what still answers a replay or an open attempt window.
+                users.retain(|_, a| {
+                    a.last_step + SKEW_STEPS >= current
+                        || now.saturating_sub(a.window_start) < self.window_secs
+                });
+            }
+
+            let attempts = users.entry(user_id).or_insert(Attempts {
+                last_step: 0,
+                count: 0,
+                window_start: now,
+            });
+
+            if now.saturating_sub(attempts.window_start) >= self.window_secs {
+                attempts.window_start = now;
+                attempts.count = 0;
+            }
+            if attempts.count >= self.max_attempts {
+                return CodeCheck::RateLimited;
+            }
+            attempts.count += 1;
+
+            let Some(step) = matching_step(secret, code, now) else {
+                return CodeCheck::Rejected;
+            };
+            if step <= attempts.last_step {
+                return CodeCheck::Replayed;
+            }
+
+            attempts.last_step = step;
+            attempts.count = 0;
+            CodeCheck::Accepted
+        }
+    }
+
     /// Generate provisioning URI for TOTP setup (for QR code)
     pub fn generate_provisioning_uri(secret: &str, account: &str, issuer: &str) -> String {
         format!(
@@ -251,5 +362,62 @@ pub mod two_factor {
             secret,
             urlencoding::encode(issuer)
         )
+    }
+}
+
+#[cfg(test)]
+mod totp_guard {
+    use super::two_factor::*;
+    use totp_rs::{Algorithm, TOTP};
+
+    fn code_for(secret: &str) -> String {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(secret).unwrap();
+        TOTP::new(Algorithm::SHA1, 6, 1, 30, bytes).unwrap().generate_current().unwrap()
+    }
+
+    fn wrong_code(secret: &str) -> String {
+        if verify_code(secret, "000000") { "111111".to_string() } else { "000000".to_string() }
+    }
+
+    #[test]
+    fn a_code_cannot_be_used_twice() {
+        let secret = generate_secret();
+        let code = code_for(&secret);
+        let guard = TotpGuard::new();
+
+        assert_eq!(guard.check(1, &secret, &code), CodeCheck::Accepted);
+        assert_eq!(
+            guard.check(1, &secret, &code),
+            CodeCheck::Replayed,
+            "an intercepted code stays usable for the rest of its window"
+        );
+    }
+
+    #[test]
+    fn the_used_step_is_recorded_per_user() {
+        let secret = generate_secret();
+        let code = code_for(&secret);
+        let guard = TotpGuard::new();
+
+        assert_eq!(guard.check(1, &secret, &code), CodeCheck::Accepted);
+        assert_eq!(guard.check(2, &secret, &code), CodeCheck::Accepted);
+    }
+
+    #[test]
+    fn guessing_runs_out_of_attempts() {
+        let secret = generate_secret();
+        let guess = wrong_code(&secret);
+        let guard = TotpGuard::with_limit(3, 60);
+
+        for _ in 0..3 {
+            assert_eq!(guard.check(1, &secret, &guess), CodeCheck::Rejected);
+        }
+        assert_eq!(
+            guard.check(1, &secret, &guess),
+            CodeCheck::RateLimited,
+            "nothing limits guessing against a 1-in-a-million space"
+        );
+        assert_eq!(guard.check(1, &secret, &code_for(&secret)), CodeCheck::RateLimited);
     }
 }
