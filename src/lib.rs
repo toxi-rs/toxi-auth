@@ -66,18 +66,26 @@ pub mod oauth2;
 #[cfg(feature = "oauth2")]
 pub use oauth2::{OAuth2Client, OAuth2Config, ProviderConfig, OAuth2Provider};
 
+// These read roles, permissions and keys out of a database, so they are
+// behind `database`. JWT, sessions, OAuth2 and password hashing are not.
 /// Authorization middleware and service for role/permission checks.
+#[cfg(feature = "database")]
 pub mod authorization;
 /// Re-exports from the `authorization` module.
+#[cfg(feature = "database")]
 pub use authorization::{RequireRole, RequirePermission, AuthorizationService, Granted};
 
 /// API key generation, hashing, and verification.
+#[cfg(feature = "database")]
 pub mod api_key;
 /// Middleware to authenticate requests via API keys.
+#[cfg(feature = "database")]
 pub mod api_key_middleware;
 /// Re-export of the `ApiKey` type.
+#[cfg(feature = "database")]
 pub use api_key::ApiKey;
 /// Re-export of the `ApiKeyMiddleware` type.
+#[cfg(feature = "database")]
 pub use api_key_middleware::ApiKeyMiddleware;
 
 /// Security utilities: email verification, password reset, and 2FA.

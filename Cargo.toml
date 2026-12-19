@@ -15,9 +15,9 @@ categories = ["authentication", "web-programming"]
 # Constant-time comparison for secrets. Already in the tree via argon2;
 # declared so the comparison does not depend on a transitive dependency.
 subtle = "2.6"
-argon2 = "0.5"
+argon2 = { version = "0.5", features = ["std"] }
 async-trait = "0.1.89"
-toxi-db = { version = "4" }
+toxi-db = { version = "4", optional = true }
 chrono = "0.4.42"
 jsonwebtoken = "9"
 toxi-core = { version = "4" }
@@ -42,7 +42,11 @@ urlencoding = "2.1"
 sqlx = { version = "0.8.6", default-features = false, features = ["derive"] }
 
 [features]
-default = ["redis", "oauth2"]
+default = ["database", "redis", "oauth2"]
+# Roles, permissions, API keys and the token stores, which all read and
+# write a toxi-db database. Turning it off leaves JWT, sessions, OAuth2,
+# password hashing and the TOTP maths, and takes toxi-db out of the build.
+database = ["dep:toxi-db"]
 # RedisSessionStore and SessionManager::new_redis.
 redis = ["dep:redis"]
 # OAuth2 client and provider, with the HTTP client it needs.

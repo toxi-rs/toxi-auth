@@ -1,5 +1,4 @@
-use toxi_db::sqlx;
-use toxi_db::sqlx::FromRow;
+use sqlx::FromRow;
 
 /// A role that can be assigned to users.
 #[derive(FromRow, Clone, Debug)]
@@ -23,6 +22,7 @@ pub struct Permission {
     pub updated_at: i64,
 }
 
+#[cfg(feature = "database")]
 impl Role {
     /// Get all permissions for this role
     pub async fn permissions(&self, db: &impl toxi_db::Database) -> toxi_db::Result<Vec<Permission>> {

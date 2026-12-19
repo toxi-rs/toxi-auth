@@ -3,6 +3,7 @@
 /// Email verification module
 pub mod email_verification {
     use rand::Rng;
+    #[cfg(feature = "database")]
     use toxi_db::sqlx::Row; // ✅ REQUIRED for try_get()
 
     /// Generate email verification token
@@ -13,6 +14,7 @@ pub mod email_verification {
     }
     
     /// Store verification token for user
+    #[cfg(feature = "database")]
     pub async fn create_token<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
@@ -30,6 +32,7 @@ pub mod email_verification {
     }
     
     /// Verify email with token
+    #[cfg(feature = "database")]
     pub async fn verify_email<D: toxi_db::Database + ?Sized>(
         db: &D,
         token: &str,
@@ -44,6 +47,7 @@ pub mod email_verification {
     }
     
     /// Check if user email is verified
+    #[cfg(feature = "database")]
     pub async fn is_verified<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
@@ -66,6 +70,7 @@ pub mod email_verification {
 /// Password reset module
 pub mod password_reset {
     use rand::Rng;
+    #[cfg(feature = "database")]
     use toxi_db::sqlx::Row; // ✅ REQUIRED
 
     /// Generate password reset token
@@ -76,6 +81,7 @@ pub mod password_reset {
     }
     
     /// Create password reset token (valid for 1 hour)
+    #[cfg(feature = "database")]
     pub async fn create_token<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
@@ -98,6 +104,7 @@ pub mod password_reset {
     }
     
     /// Verify reset token and return user_id
+    #[cfg(feature = "database")]
     pub async fn verify_token<D: toxi_db::Database + ?Sized>(
         db: &D,
         token: &str,
@@ -125,6 +132,7 @@ pub mod password_reset {
     }
     
     /// Consume (delete) reset token
+    #[cfg(feature = "database")]
     pub async fn consume_token<D: toxi_db::Database + ?Sized>(
         db: &D,
         token: &str,
@@ -138,6 +146,7 @@ pub mod password_reset {
     }
     
     /// Clean up expired tokens
+    #[cfg(feature = "database")]
     pub async fn cleanup_expired<D: toxi_db::Database + ?Sized>(
         db: &D,
     ) -> toxi_db::Result<()> {
@@ -154,6 +163,7 @@ pub mod password_reset {
 /// Two-Factor Authentication (TOTP) module
 pub mod two_factor {
     use totp_rs::{TOTP, Algorithm};
+    #[cfg(feature = "database")]
     use toxi_db::sqlx::Row; // ✅ REQUIRED
     use rand::Rng;
 
@@ -166,6 +176,7 @@ pub mod two_factor {
     }
     
     /// Enable 2FA for user
+    #[cfg(feature = "database")]
     pub async fn enable<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
@@ -182,6 +193,7 @@ pub mod two_factor {
     }
     
     /// Disable 2FA for user
+    #[cfg(feature = "database")]
     pub async fn disable<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
@@ -236,6 +248,7 @@ pub mod two_factor {
     }
     
     /// Get user's 2FA secret
+    #[cfg(feature = "database")]
     pub async fn get_secret<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
