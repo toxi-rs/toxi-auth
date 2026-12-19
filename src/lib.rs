@@ -69,7 +69,7 @@ pub use oauth2::{OAuth2Client, OAuth2Config, ProviderConfig, OAuth2Provider};
 /// Authorization middleware and service for role/permission checks.
 pub mod authorization;
 /// Re-exports from the `authorization` module.
-pub use authorization::{RequireRole, RequirePermission, AuthorizationService};
+pub use authorization::{RequireRole, RequirePermission, AuthorizationService, Granted};
 
 /// API key generation, hashing, and verification.
 pub mod api_key;

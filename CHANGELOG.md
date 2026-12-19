@@ -24,6 +24,8 @@ which remains the full documentation hub.
 
 ### Changed
 
+- **Breaking:** `RoleGuard::check` and `PermissionGuard::check` return `Granted` rather than `bool`. `#[must_use]` on a `ToxiResult<bool>` is lost the moment `?` unwraps it, so `guard.check(&req).await?;` compiled silently and threw the answer away, which is the mistake the attribute was added to catch. `Granted` carries the attribute itself, so that line now warns. Call `.granted()` for the bool, or use `require()`.
+
 - **Breaking:** sessions written by 3.x stop resolving, because of the hashed key. `RedisSessionStore::with_legacy_lookup` reads them once.
 - **Breaking:** an API key in the query string is refused unless `allow_query_param()` is set.
 - **Breaking:** without the `redis` feature there is no `RedisSessionStore` or `SessionManager::new_redis`, and without `oauth2` there is no `oauth2` module. The facade no longer turns either on with `auth`.

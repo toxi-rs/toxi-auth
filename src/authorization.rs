@@ -4,6 +4,27 @@ use toxi_db::sqlx::Row;
 use std::sync::Arc;
 use crate::rbac::{Role, Permission};
 
+/// A guard's answer: whether the subject holds what was asked for.
+///
+/// `#[must_use]` on a `ToxiResult<bool>` is lost the moment `?` unwraps it,
+/// so the answer travels in a type that still warns when it is dropped.
+#[must_use = "this only reports whether it is held; use require() to refuse the request"]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Granted(bool);
+
+impl Granted {
+    /// True when the subject holds it.
+    pub fn granted(self) -> bool {
+        self.0
+    }
+}
+
+impl From<Granted> for bool {
+    fn from(g: Granted) -> Self {
+        g.0
+    }
+}
+
 /// Middleware to require a specific role
 pub struct RequireRole {
     role_name: String,
@@ -25,8 +46,7 @@ impl RequireRole {
     /// `guard.check(&req).await?;` compiles and throws away a `false`, which
     /// reads like a check and is not one. Use [`require`](Self::require)
     /// unless you mean to branch on the result yourself.
-    #[must_use = "this only reports whether the role is held; use require() to refuse the request"]
-    pub async fn check(&self, req: &ToxiRequest) -> ToxiResult<bool> {
+    pub async fn check(&self, req: &ToxiRequest) -> ToxiResult<Granted> {
         // Get user_id from request extensions (set by auth middleware)
         let user_id = req.extensions()
             .get::<i64>()
@@ -45,7 +65,7 @@ impl RequireRole {
         let row = self.db.fetch_one_sql(query).await
             .map_err(|_| Error::InternalServerError("Database error".to_string()))?;
 
-        Ok(row.is_some())
+        Ok(Granted(row.is_some()))
     }
 
     /// Refuse the request unless the user holds the role.
@@ -53,7 +73,7 @@ impl RequireRole {
     /// `Ok(())` means the role is held. Anything else is an error you should
     /// return, so `guard.require(&req).await?;` is the whole check.
     pub async fn require(&self, req: &ToxiRequest) -> ToxiResult<()> {
-        if self.check(req).await? {
+        if self.check(req).await?.granted() {
             Ok(())
         } else {
             Err(Error::Forbidden(format!(
@@ -84,8 +104,7 @@ impl RequirePermission {
     ///
     /// This answers the question, it does not act on the answer. Use
     /// [`require`](Self::require) to refuse a request that lacks it.
-    #[must_use = "this only reports whether the permission is held; use require() to refuse the request"]
-    pub async fn check(&self, req: &ToxiRequest) -> ToxiResult<bool> {
+    pub async fn check(&self, req: &ToxiRequest) -> ToxiResult<Granted> {
         // Get user_id from request extensions
         let user_id = req.extensions()
             .get::<i64>()
@@ -105,7 +124,7 @@ impl RequirePermission {
         let row = self.db.fetch_one_sql(query).await
             .map_err(|_| Error::InternalServerError("Database error".to_string()))?;
 
-        Ok(row.is_some())
+        Ok(Granted(row.is_some()))
     }
 
     /// Refuse the request unless the user holds the permission.
@@ -113,7 +132,7 @@ impl RequirePermission {
     /// `Ok(())` means the permission is held, so
     /// `guard.require(&req).await?;` is the whole check.
     pub async fn require(&self, req: &ToxiRequest) -> ToxiResult<()> {
-        if self.check(req).await? {
+        if self.check(req).await?.granted() {
             Ok(())
         } else {
             Err(Error::Forbidden(format!(
