@@ -16,22 +16,28 @@ and the Redis session store moved out of it in 4.0.0:
 toxi = { version = "4", features = ["auth", "auth-oauth2", "auth-redis"] }
 ```
 
-On this crate the matching features are `oauth2` and `redis`, and both are
-on by default here, so `default-features = false` is the lean build.
+On this crate the matching features are `oauth2` and `redis`, both on by
+default here, alongside `database`. Turning `database` off takes toxi-db out
+of the build and leaves JWT, in-memory and Redis sessions, OAuth2, Argon2
+hashing, the `Role` and `Permission` types and the TOTP maths; roles,
+permissions, API keys and the token stores go with it.
 
 ```rust
-use toxi_auth::{create_token, verify_token, Claims, JwtManager};
+use toxi_auth::{Claims, JwtManager};
 
 let manager = JwtManager::new("secret".to_string());
-let token = create_token(&manager, Claims {
-    sub: "user-1".to_string(),
-    ..Default::default()
-})?;
-let claims = verify_token(&manager, &token)?;
+let claims = Claims::new("user-1".to_string(), 3600)
+    .with_roles(vec!["admin".to_string()]);
+
+let token = manager.generate_token(&claims)?;
+let claims = manager.verify(&token)?;
+assert!(claims.has_role("admin"));
 ```
 
-`Claims::new(user_id, expiry_secs)` sets `exp`, `iat` and `nbf` for you, and
-`with_roles` and `with_permissions` attach the rest.
+`Claims::new` sets `exp`, `iat` and `nbf` from the expiry in seconds.
+Keep the `JwtManager`: it derives the signing and validation keys once at
+construction. The free `create_token` and `verify_token` build a whole
+manager per call, which is HMAC setup on every authenticated request.
 
 ## Authorization
 
