@@ -21,10 +21,15 @@ which remains the full documentation hub.
 ### Added
 
 - `redis` and `oauth2` features, both on by default here.
+- A `database` feature, on by default here, holding everything that reads a toxi-db database: `authorization`, `api_key`, `api_key_middleware`, the token stores in `security` and `Role::permissions` / `Role::has_permission`. With it off, toxi-db is not compiled at all and what is left is JWT, sessions in memory and Redis, OAuth2, Argon2 hashing, the `Role` and `Permission` types and the TOTP maths. Through the facade, `database` turns it on, so `toxi = "4"` is unchanged and `features = ["auth"]` without `database` is now a real build.
+
+### Fixed
+
+- The crate only built because something else in the graph turned on `rand_core`'s `getrandom`, which in practice meant toxi-db. On its own it failed with `no OsRng in the root` out of `hasher.rs`. `argon2` now asks for `std` itself.
 
 ### Changed
 
-- **Breaking:** `RoleGuard::check` and `PermissionGuard::check` return `Granted` rather than `bool`. `#[must_use]` on a `ToxiResult<bool>` is lost the moment `?` unwraps it, so `guard.check(&req).await?;` compiled silently and threw the answer away, which is the mistake the attribute was added to catch. `Granted` carries the attribute itself, so that line now warns. Call `.granted()` for the bool, or use `require()`.
+- **Breaking:** `RequireRole::check` and `RequirePermission::check` return `Granted` rather than `bool`. `#[must_use]` on a `ToxiResult<bool>` is lost the moment `?` unwraps it, so `guard.check(&req).await?;` compiled silently and threw the answer away, which is the mistake the attribute was added to catch. `Granted` carries the attribute itself, so that line now warns. Call `.granted()` for the bool, or use `require()`.
 
 - **Breaking:** sessions written by 3.x stop resolving, because of the hashed key. `RedisSessionStore::with_legacy_lookup` reads them once.
 - **Breaking:** an API key in the query string is refused unless `allow_query_param()` is set.

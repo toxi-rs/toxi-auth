@@ -1,7 +1,7 @@
-use sqlx::FromRow;
-
 /// A role that can be assigned to users.
-#[derive(FromRow, Clone, Debug)]
+// FromRow only matters when something reads these out of a database.
+#[cfg_attr(feature = "database", derive(sqlx::FromRow))]
+#[derive(Clone, Debug)]
 pub struct Role {
     pub id: i64,
     pub name: String,
@@ -11,7 +11,8 @@ pub struct Role {
 }
 
 /// A permission that can be granted to roles.
-#[derive(FromRow, Clone, Debug)]
+#[cfg_attr(feature = "database", derive(sqlx::FromRow))]
+#[derive(Clone, Debug)]
 pub struct Permission {
     pub id: i64,
     pub name: String,
