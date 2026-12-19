@@ -14,8 +14,11 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 use uuid::Uuid;
+#[cfg(feature = "redis")]
 use redis::{Client, AsyncCommands};
-use crate::{AuthError, Result};
+#[cfg(feature = "redis")]
+use crate::AuthError;
+use crate::Result;
 
 /// Session data
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -171,6 +174,7 @@ impl SessionStore for InMemorySessionStore {
     }
 }
 
+#[cfg(feature = "redis")]
 /// Redis session store
 pub struct RedisSessionStore {
     client: Client,
@@ -178,6 +182,7 @@ pub struct RedisSessionStore {
     legacy_lookup: bool,
 }
 
+#[cfg(feature = "redis")]
 impl RedisSessionStore {
     /// Create a new Redis-backed session store.
     pub fn new(url: &str, prefix: &str) -> Result<Self> {
@@ -210,6 +215,7 @@ impl RedisSessionStore {
     }
 }
 
+#[cfg(feature = "redis")]
 #[async_trait]
 impl SessionStore for RedisSessionStore {
     async fn create(&self, session: Session) -> Result<String> {
@@ -317,6 +323,7 @@ impl SessionManager {
         Self::new(Arc::new(InMemorySessionStore::new()))
     }
     
+    #[cfg(feature = "redis")]
     /// Create a session manager backed by a Redis store.
     pub fn new_redis(url: &str, prefix: &str) -> Result<Self> {
         Ok(Self::new(Arc::new(RedisSessionStore::new(url, prefix)?)))

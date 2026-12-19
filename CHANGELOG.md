@@ -4,26 +4,38 @@ Per-crate history extracted from the monolith changelog
 ([meshackbahati/toxi](https://github.com/meshackbahati/toxi/blob/main/CHANGELOG.md)),
 which remains the full documentation hub.
 
-## 3.2.0 - 2026-12-17
+## 4.0.0 - 2026-12-18
+
+### Security
+
+- Sessions never expired. Nothing called `Session::is_expired`, so a stolen cookie worked for as long as the process lived. Expired entries are refused and removed on read.
+- Sessions are stored under a hash of the id, so reading the store no longer hands over usable ids.
+- API keys are header-only. A key in a query string lands in access logs, referrers and proxy history. `allow_query_param()` restores it.
+- `RequireRole::require` and `RequirePermission::require` refuse with 403 rather than returning a bool, so authorization is enforced by calling them rather than by remembering to test the answer. `check()` is still there, returns a bool and carries `#[must_use]`, but note that `#[must_use]` does not fire on `guard.check(&req).await?;`, because `?` consumes the `Result` and the bare `bool` it yields is not itself must-use. Use `require()`.
+- `exchange_code` never compared the code's `client_id` to the client redeeming it, so a second client with a valid secret of its own could spend the first one's code.
+- The OAuth client secret was compared with `!=`, which reports how much of a guess was right. Constant time now.
+- A TOTP code could be replayed. A verified code consumes its step, and attempts are capped per user per window.
+- `verify_password_or_dummy` hashes against a fixed dummy when there is no stored hash, so a sign-in for an unknown address takes the same time as one for a known address. This crate has no sign-in function of its own, so it is a helper callers have to reach for; nothing here calls it, and a caller that returns early on an unknown address still leaks which addresses exist.
+- `verify_token` read the user id with `unwrap_or(0)`, so a column it could not read became a valid reset token for user 0.
+
+### Added
+
+- `redis` and `oauth2` features, both on by default here.
+
+### Changed
+
+- **Breaking:** sessions written by 3.x stop resolving, because of the hashed key. `RedisSessionStore::with_legacy_lookup` reads them once.
+- **Breaking:** an API key in the query string is refused unless `allow_query_param()` is set.
+- **Breaking:** without the `redis` feature there is no `RedisSessionStore` or `SessionManager::new_redis`, and without `oauth2` there is no `oauth2` module. The facade no longer turns either on with `auth`.
+- The direct `sqlx` dependency is down to `derive`.
+
+## 3.2.1 - 2026-12-17
 
 - Twenty-seven queries across sign-in, API keys, RBAC and email verification went through `execute_query` / `fetch_one` / `fetch_all`, which hand SQL to the backend untranslated. Every `?` placeholder in the auth layer would have failed on PostgreSQL. They go through `toxi_db::query` and the `_sql` methods now.
 - The authorization service is tested against a real database rather than a mock whose `execute` returned `Ok(1)` for everything.
 
-## [3.2.0] - 2026-09-28
+## 3.2.0 - 2026-09-28
 
 - **toxi-auth** (`3.2.0`): password hashes use a fresh random salt per
   password. The previous fixed salt made identical passwords hash
   identically. Stored hashes remain verifiable; new hashes differ.
-
-## Unreleased
-
-- **toxi-auth** (`3.2.0`): session stores hand out `Arc<Session>` instead
-  of deep copies. `SessionStore::get`, `SessionManager::get`, and session
-  middleware move to shared sessions.
-
-## Unreleased
-
-- **toxi-auth** (`3.1.1`): `JwtManager` derives encoding, decoding, and
-  validation once at construction instead of per token; the auth
-  middleware shares one manager and no longer clones claims into
-  extensions.

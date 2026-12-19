@@ -53,13 +53,17 @@ pub mod session;
 pub mod session_middleware;
 
 /// Re-exports from the `session` module.
-pub use session::{Session, SessionStore, InMemorySessionStore, RedisSessionStore, SessionManager};
+pub use session::{Session, SessionStore, InMemorySessionStore, SessionManager};
+#[cfg(feature = "redis")]
+pub use session::RedisSessionStore;
 /// Re-exports from the `session_middleware` module.
 pub use session_middleware::{SessionMiddleware, SessionLayer};
 
 /// OAuth2 client and server-side provider implementation.
+#[cfg(feature = "oauth2")]
 pub mod oauth2;
 /// Re-exports from the `oauth2` module.
+#[cfg(feature = "oauth2")]
 pub use oauth2::{OAuth2Client, OAuth2Config, ProviderConfig, OAuth2Provider};
 
 /// Authorization middleware and service for role/permission checks.
