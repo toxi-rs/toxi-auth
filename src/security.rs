@@ -366,15 +366,56 @@ pub mod two_factor {
         }
     }
 
-    /// Generate provisioning URI for TOTP setup (for QR code)
-    pub fn generate_provisioning_uri(secret: &str, account: &str, issuer: &str) -> String {
-        format!(
-            "otpauth://totp/{}:{}?secret={}&issuer={}",
+    /// The `otpauth://` URI an authenticator app scans, for a secret from
+    /// [`generate_secret`].
+    ///
+    /// The URI carries the secret in Base32, which is what the otpauth
+    /// scheme defines and what every authenticator app reads. The secret
+    /// this module stores and verifies against is Base64, so it is decoded
+    /// and re-encoded here; both describe the same twenty random bytes.
+    ///
+    /// The algorithm, digit count and period are written out rather than
+    /// left to the app's defaults, so the code it shows is the code
+    /// [`verify_code`] and [`TotpGuard::check`] expect.
+    ///
+    /// # Errors
+    ///
+    /// When `secret` is not the Base64 [`generate_secret`] produces. A URI
+    /// built from something else would scan and then never verify, so this
+    /// is an error rather than a string nobody can use.
+    ///
+    /// ```rust,ignore
+    /// let secret = two_factor::generate_secret();
+    /// let uri = two_factor::generate_provisioning_uri(&secret, "ada@example.com", "Acme")?;
+    /// // store `secret`, render `uri` as a QR code
+    /// ```
+    pub fn generate_provisioning_uri(
+        secret: &str,
+        account: &str,
+        issuer: &str,
+    ) -> crate::Result<String> {
+        use base64::Engine;
+
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(secret)
+            .map_err(|e| crate::AuthError::InvalidSecret(e.to_string()))?;
+        if raw.is_empty() {
+            return Err(crate::AuthError::InvalidSecret("the secret is empty".into()));
+        }
+
+        // RFC 4648 Base32, unpadded. Padding is legal in the URI but some
+        // readers choke on the `=`, and no app needs it.
+        let base32_secret =
+            base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &raw);
+
+        Ok(format!(
+            "otpauth://totp/{}:{}?secret={}&issuer={}&algorithm=SHA1&digits=6&period={}",
             urlencoding::encode(issuer),
             urlencoding::encode(account),
-            secret,
-            urlencoding::encode(issuer)
-        )
+            base32_secret,
+            urlencoding::encode(issuer),
+            STEP_SECS,
+        ))
     }
 }
 
@@ -432,5 +473,103 @@ mod totp_guard {
             "nothing limits guessing against a 1-in-a-million space"
         );
         assert_eq!(guard.check(1, &secret, &code_for(&secret)), CodeCheck::RateLimited);
+    }
+}
+
+#[cfg(test)]
+mod provisioning {
+    use super::two_factor::*;
+    use totp_rs::{Algorithm, TOTP};
+
+    /// Pull the `secret` parameter out of an otpauth URI.
+    fn secret_param(uri: &str) -> String {
+        uri.split(['?', '&'])
+            .find_map(|p| p.strip_prefix("secret="))
+            .expect("the URI carries a secret")
+            .to_string()
+    }
+
+    /// The whole point of the URI. An authenticator reads the secret as
+    /// Base32 and generates codes from it; if those codes do not verify,
+    /// nobody can finish enrolling.
+    #[test]
+    fn a_code_from_the_scanned_secret_verifies() {
+        let secret = generate_secret();
+        let uri = generate_provisioning_uri(&secret, "ada@example.com", "Acme").unwrap();
+
+        // What an authenticator app does with what it scanned.
+        let scanned = secret_param(&uri);
+        let bytes = base32::decode(
+            base32::Alphabet::Rfc4648 { padding: false },
+            &scanned,
+        )
+        .expect("the URI secret is Base32, as otpauth requires");
+
+        let app = TOTP::new(Algorithm::SHA1, 6, 1, 30, bytes).unwrap();
+        let code = app.generate_current().unwrap();
+
+        assert!(
+            verify_code(&secret, &code),
+            "a code from the provisioned secret did not verify"
+        );
+    }
+
+    /// Base64 and Base32 overlap enough that a bad URI can look fine. The
+    /// bytes have to match.
+    #[test]
+    fn the_uri_carries_the_same_bytes_as_the_stored_secret() {
+        use base64::Engine;
+
+        let secret = generate_secret();
+        let uri = generate_provisioning_uri(&secret, "ada@example.com", "Acme").unwrap();
+
+        let stored = base64::engine::general_purpose::STANDARD
+            .decode(&secret)
+            .unwrap();
+        let provisioned = base32::decode(
+            base32::Alphabet::Rfc4648 { padding: false },
+            &secret_param(&uri),
+        )
+        .expect("Base32");
+
+        assert_eq!(stored, provisioned);
+        assert_eq!(stored.len(), 20);
+    }
+
+    /// otpauth has no padding rule everyone agrees on, and some readers
+    /// reject `=`. It must not be there.
+    #[test]
+    fn the_provisioned_secret_is_unpadded_and_uppercase() {
+        let secret = generate_secret();
+        let uri = generate_provisioning_uri(&secret, "a@b.c", "Acme").unwrap();
+        let scanned = secret_param(&uri);
+
+        assert!(!scanned.contains('='), "padded: {scanned}");
+        assert!(
+            scanned.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()),
+            "not Base32: {scanned}"
+        );
+    }
+
+    /// The URI says what the verifier actually does, rather than leaving
+    /// it to whatever the app assumes.
+    #[test]
+    fn the_uri_states_the_parameters() {
+        let secret = generate_secret();
+        let uri = generate_provisioning_uri(&secret, "ada@example.com", "Acme Inc").unwrap();
+
+        assert!(uri.starts_with("otpauth://totp/Acme%20Inc:ada%40example.com?"), "{uri}");
+        assert!(uri.contains("algorithm=SHA1"), "{uri}");
+        assert!(uri.contains("digits=6"), "{uri}");
+        assert!(uri.contains("period=30"), "{uri}");
+        assert!(uri.contains("issuer=Acme%20Inc"), "{uri}");
+    }
+
+    /// A secret that is not the one this module issues cannot produce a
+    /// working URI, so it must not produce one at all.
+    #[test]
+    fn a_secret_that_is_not_ours_is_refused() {
+        assert!(generate_provisioning_uri("not base64 at all!!", "a", "b").is_err());
+        assert!(generate_provisioning_uri("", "a", "b").is_err());
     }
 }

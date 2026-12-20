@@ -128,6 +128,9 @@ pub enum AuthError {
     
     #[error("JWT error: {0}")]
     JwtError(#[from] jsonwebtoken::errors::Error),
+
+    #[error("Invalid two-factor secret: {0}")]
+    InvalidSecret(String),
 }
 
 /// Crate-level result alias using [`AuthError`].

@@ -8,6 +8,8 @@ which remains the full documentation hub.
 
 ### Security
 
+- `two_factor::generate_provisioning_uri` wrote the Base64 secret into the `otpauth://` URI, which the scheme defines as Base32. An authenticator app scanned the QR code, read the characters as Base32, derived different bytes and generated codes that could never verify, so nobody could finish enrolling in two-factor at the moment they were trying to turn it on. The URI now carries the same twenty bytes in unpadded RFC 4648 Base32, and states the algorithm, digit count and period rather than leaving them to the app. Secrets already stored are unaffected: storage and verification were always Base64 and still are, so no migration is needed and existing enrolments keep working. Anyone who shipped two-factor on an earlier 4.0.0 build should expect users who never completed enrolment, and they can simply enrol again.
+
 - Sessions never expired. Nothing called `Session::is_expired`, so a stolen cookie worked for as long as the process lived. Expired entries are refused and removed on read.
 - Sessions are stored under a hash of the id, so reading the store no longer hands over usable ids.
 - API keys are header-only. A key in a query string lands in access logs, referrers and proxy history. `allow_query_param()` restores it.
