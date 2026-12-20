@@ -46,7 +46,16 @@ check the database. Call `require()`, which refuses with 403, rather than
 `check()`, which hands you the answer and leaves enforcing it to you.
 
 ```rust
-RequireRole::new("admin", db.clone()).require(&req).await?;
+use std::sync::Arc;
+
+use toxi::prelude::*;
+use toxi_auth::RequireRole;
+
+async fn admin_only(mut req: Request) -> AnyResult<Response> {
+    let State(db): State<Arc<dyn toxi::db::Database>> = State::from_request(&mut req).await?;
+    RequireRole::new("admin", db).require(&req).await?;
+    Ok(Response::text("ok"))
+}
 ```
 
 Since 4.0.0 `check()` returns `Granted`, not `bool`. `#[must_use]` on a
