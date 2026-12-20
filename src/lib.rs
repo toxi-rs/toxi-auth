@@ -21,13 +21,20 @@
 //!
 //! ## Quick Start
 //!
-//! ```rust,ignore
-//! use toxi_auth::{JwtManager, create_token, verify_token};
+//! ```rust,no_run
+//! use toxi_auth::{create_token, verify_token};
 //!
-//! let manager = JwtManager::new("secret-key");
-//! let token = create_token(&manager, "user-123", &["read", "write"])?;
-//! let claims = verify_token(&manager, &token)?;
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let secret = "secret-key";
+//! let token = create_token("user-123".to_string(), secret, 3600)?;
+//! let claims = verify_token(&token, secret)?;
+//! assert_eq!(claims.sub, "user-123");
+//! # Ok(())
+//! # }
 //! ```
+//!
+//! `JwtManager` is the same thing with the secret and expiry held for
+//! you, for when a request path mints more than one token.
 
 /// Password hashing and verification using Argon2id.
 pub mod hasher;
