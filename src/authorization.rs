@@ -6,8 +6,41 @@ use crate::rbac::{Role, Permission};
 
 /// A guard's answer: whether the subject holds what was asked for.
 ///
-/// `#[must_use]` on a `ToxiResult<bool>` is lost the moment `?` unwraps it,
-/// so the answer travels in a type that still warns when it is dropped.
+/// Returned by [`RequireRole::check`] and [`RequirePermission::check`]
+/// instead of a bare `bool`, so that the answer cannot be computed and
+/// then silently dropped.
+///
+/// `#[must_use]` on a function marks the value it returns, which for a
+/// `ToxiResult<bool>` is the `Result`. `guard.check(&req).await?;` uses
+/// that `Result`, because `?` consumes it, and what `?` yields is a bare
+/// `bool`, which is not must-use. So the line reads like a check, compiles
+/// without a warning, and enforces nothing. The attribute lives on this
+/// type instead, where it survives the `?`.
+///
+/// ```rust
+/// use std::sync::Arc;
+/// use toxi_auth::{Granted, RequireRole};
+/// use toxi_core::{Result as ToxiResult, ToxiRequest};
+/// use toxi_db::Database;
+///
+/// # async fn example(req: &ToxiRequest, db: Arc<dyn Database>) -> ToxiResult<()> {
+/// let guard = RequireRole::new("admin", db);
+///
+/// // Refusing the request: this is the whole check.
+/// guard.require(req).await?;
+///
+/// // Branching on the answer instead.
+/// let granted: Granted = guard.check(req).await?;
+/// if granted.granted() {
+///     // ...
+/// }
+///
+/// // Or by conversion.
+/// let allowed: bool = guard.check(req).await?.into();
+/// # let _ = allowed;
+/// # Ok(())
+/// # }
+/// ```
 #[must_use = "this only reports whether it is held; use require() to refuse the request"]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Granted(bool);

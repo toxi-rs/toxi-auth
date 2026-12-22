@@ -29,6 +29,13 @@ which remains the full documentation hub.
 
 - The crate only built because something else in the graph turned on `rand_core`'s `getrandom`, which in practice meant toxi-db. On its own it failed with `no OsRng in the root` out of `hasher.rs`. `argon2` now asks for `std` itself.
 
+### Documentation
+
+- `docs/authorization.md` gives `Granted` the treatment it needs, because the `check` to `require` move is the likeliest upgrade stumble in this crate. It spells out why the attribute had to move onto a type: `#[must_use]` on a function marks the value returned, which for a `ToxiResult<bool>` is the `Result`, and `guard.check(&req).await?;` uses that `Result`, so the bare `bool` that `?` yields is dropped without a word. `Granted` carries the attribute itself and that line now warns with `unused 'Granted' that must be used`. `tests/granted_test.rs` pins the contract: `require` passes a holder and answers 403 naming the role, `check` answers either way, and a request with no user id in its extensions is 401 rather than 403.
+- `docs/features.md`, `docs/jwt.md`, `docs/sessions.md`, `docs/api-keys.md`, `docs/oauth2.md` and `docs/passwords-and-2fa.md`, with the README reduced to a map over them and a table of what is hashed, what is constant-time and what is refused. Every example in all seven compiles, and the Redis session behaviour each one describes was checked against a live server: a 4.0.0 session is stored under the SHA-256 of its id with the hash in the record in place of the id, a 3.x session is invisible to a plain store, and `with_legacy_lookup` reads one, rewrites it under its hash, removes the old key and leaves it resolvable by the plain store.
+- Where a JWT secret, an OAuth2 client secret or a Redis session URL appears, it comes from the environment through toxi-config rather than sitting in a file. A `toxi.toml` value can name the variable as `$NAME`, `${NAME}` or `${NAME:-default}`, so the shape of the configuration stays in the repository and the secret stays on the host, and a name with no value behind it stops the load instead of reaching the token endpoint as an empty string.
+- Three things the token surface does that a caller has to plan around were undocumented: a JWT is HS256 with `exp` required and checked at 60 seconds of leeway while `nbf` is carried and not enforced, password reset and email verification tokens are stored as generated rather than hashed, and a TOTP secret is stored as the Base64 that generates codes. Each is now stated where someone would look for it.
+
 ### Changed
 
 - **Breaking:** `RequireRole::check` and `RequirePermission::check` return `Granted` rather than `bool`. `#[must_use]` on a `ToxiResult<bool>` is lost the moment `?` unwraps it, so `guard.check(&req).await?;` compiled silently and threw the answer away, which is the mistake the attribute was added to catch. `Granted` carries the attribute itself, so that line now warns. Call `.granted()` for the bool, or use `require()`.
@@ -37,6 +44,7 @@ which remains the full documentation hub.
 - **Breaking:** an API key in the query string is refused unless `allow_query_param()` is set.
 - **Breaking:** without the `redis` feature there is no `RedisSessionStore` or `SessionManager::new_redis`, and without `oauth2` there is no `oauth2` module. The facade no longer turns either on with `auth`.
 - The direct `sqlx` dependency is down to `derive`.
+- `security.rs` is `security/mod.rs` and `security/tests.rs`, so no file in the crate is over 500 lines.
 
 ## 3.2.1 - 2026-12-17
 

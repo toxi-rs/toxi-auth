@@ -1,40 +1,83 @@
 //! # Toxi Auth
 //!
-//! Identity and Access Management for Toxi applications.
+//! Authentication and authorization: Argon2id password hashing, JWTs,
+//! sessions, API keys, TOTP two-factor, role and permission guards backed
+//! by the database, and OAuth2 on both sides.
 //!
-//! Provides JWT token management, password hashing (Argon2id), role-based
-//! access control (RBAC), session management, OAuth2 integration, API key
-//! authentication, and middleware for protecting routes.
+//! ## Modules
 //!
-//! ## Components
+//! | Module | Holds | Feature |
+//! |---|---|---|
+//! | [`hasher`] | Argon2id hashing and verification | always |
+//! | [`jwt`] | `Claims`, `JwtManager`, token creation and checking | always |
+//! | [`middleware`] | JWT bearer-token middleware | always |
+//! | [`rbac`] | the `Role` and `Permission` types | always |
+//! | [`session`] | sessions and their stores | always; Redis store behind `redis` |
+//! | [`session_middleware`] | the session cookie layer | always |
+//! | [`security`] | email verification, password reset, TOTP | always; the stores behind `database` |
+//! | [`authorization`] | `RequireRole`, `RequirePermission`, [`Granted`] | `database` |
+//! | [`api_key`], [`api_key_middleware`] | API keys | `database` |
+//! | [`oauth2`] | OAuth2 client and provider | `oauth2` |
 //!
-//! | Module        | Description                                      |
-//! |---------------|--------------------------------------------------|
-//! | `hasher`      | Argon2id password hashing and verification        |
-//! | `jwt`         | JWT creation, verification, and claims management |
-//! | `middleware`   | Auth middleware for validating tokens in requests  |
-//! | `rbac`        | Role and permission models for access control     |
-//! | `session`     | Session types and storage backends                |
-//! | `oauth2`      | OAuth2 provider integration                       |
-//! | `api_key`     | API key generation and validation                 |
-//! | `authorization` | Fine-grained authorization helpers              |
+//! All three features are on by default here. Through the facade the
+//! names differ: `auth` takes this crate with no default features,
+//! `database` adds the database half, and OAuth2 and the Redis session
+//! store are `auth-oauth2` and `auth-redis`. See `docs/features.md`.
 //!
-//! ## Quick Start
+//! ## Quick start
 //!
-//! ```rust,no_run
-//! use toxi_auth::{create_token, verify_token};
+//! ```rust
+//! use toxi_auth::{Claims, JwtManager};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let secret = "secret-key";
-//! let token = create_token("user-123".to_string(), secret, 3600)?;
-//! let claims = verify_token(&token, secret)?;
-//! assert_eq!(claims.sub, "user-123");
+//! let secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| "dev-only".to_string());
+//! let manager = JwtManager::new(secret);
+//!
+//! let claims = Claims::new("user-123".to_string(), 3600).with_roles(vec!["admin".to_string()]);
+//! let token = manager.generate_token(&claims)?;
+//!
+//! let back = manager.verify(&token)?;
+//! assert_eq!(back.sub, "user-123");
+//! assert!(back.has_role("admin"));
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! `JwtManager` is the same thing with the secret and expiry held for
-//! you, for when a request path mints more than one token.
+//! Keep the [`JwtManager`]: it derives the keys and the validation policy
+//! once. The free [`create_token`] and [`verify_token`] build a whole
+//! manager per call.
+//!
+//! Take the secret from the environment, not a literal. `toxi-config`
+//! reads `toxi.toml`, `.env` and the OS environment into one `Config`, and
+//! a value in the file can name a variable rather than hold one, as
+//! `$NAME`, `${NAME}` or `${NAME:-default}`, so the shape of the
+//! configuration stays in the repository and the secret stays on the host.
+//!
+//! ## Guarding a route
+//!
+//! Call `require()`, which refuses the request, rather than `check()`,
+//! which hands you the answer:
+//!
+//! ```rust
+//! use std::sync::Arc;
+//! use toxi_auth::RequireRole;
+//! use toxi_core::{Result as ToxiResult, ToxiRequest};
+//! use toxi_db::Database;
+//!
+//! async fn admin_only(req: &ToxiRequest, db: Arc<dyn Database>) -> ToxiResult<&'static str> {
+//!     RequireRole::new("admin", db).require(req).await?;
+//!     Ok("ok")
+//! }
+//! ```
+//!
+//! `check()` returns [`Granted`] rather than a bool, so the answer cannot
+//! be dropped by a `?`. See [`authorization`].
+//!
+//! ## Further reading
+//!
+//! In the repository: `docs/features.md`, `docs/jwt.md`,
+//! `docs/authorization.md`, `docs/sessions.md`, `docs/api-keys.md`,
+//! `docs/oauth2.md` and `docs/passwords-and-2fa.md`.
 
 /// Password hashing and verification using Argon2id.
 pub mod hasher;
