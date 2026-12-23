@@ -76,17 +76,15 @@ impl OAuth2Client {
 
         let response = self.http_client
             .post(&self.config.token_endpoint)
+            // GitHub answers a token request with form encoding unless the
+            // client asks for JSON. Every other provider already sends it.
+            .header(reqwest::header::ACCEPT, "application/json")
             .form(&params)
             .send()
             .await
             .map_err(|e| AuthError::TokenError(e.to_string()))?;
 
-        let token_response: TokenResponse = response
-            .json()
-            .await
-            .map_err(|e| AuthError::TokenError(e.to_string()))?;
-
-        Ok(token_response)
+        decode_token(response).await
     }
 
     /// Get user info from the provider's userinfo endpoint
@@ -120,15 +118,13 @@ impl OAuth2Client {
 
         let response = self.http_client
             .post(&self.config.token_endpoint)
+            .header(reqwest::header::ACCEPT, "application/json")
             .form(&params)
             .send()
             .await
             .map_err(|e| AuthError::TokenError(e.to_string()))?;
 
-        let token_response: TokenResponse = response
-            .json()
-            .await
-            .map_err(|e| AuthError::TokenError(e.to_string()))?;
+        let token_response = decode_token(response).await?;
 
         Ok(token_response)
     }
@@ -162,4 +158,40 @@ pub fn generate_pkce() -> (String, String) {
     );
 
     (verifier, challenge)
+}
+
+/// Read a token response, saying something useful when it is not what was
+/// expected.
+///
+/// The body is never put in an error. A token endpoint answering in a
+/// shape we cannot parse is most often answering correctly in the wrong
+/// encoding, and that body holds the access token.
+async fn decode_token(response: reqwest::Response) -> Result<TokenResponse> {
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("none")
+        .to_string();
+
+    let body = response
+        .bytes()
+        .await
+        .map_err(|e| AuthError::TokenError(e.to_string()))?;
+
+    if !status.is_success() {
+        return Err(AuthError::TokenError(format!(
+            "token endpoint answered {status}, content-type {content_type}, {} bytes",
+            body.len()
+        )));
+    }
+
+    serde_json::from_slice(&body).map_err(|e| {
+        AuthError::TokenError(format!(
+            "token endpoint answered {status} with content-type {content_type}, \
+             {} bytes, which did not parse as a token: {e}",
+            body.len()
+        ))
+    })
 }

@@ -27,6 +27,9 @@ which remains the full documentation hub.
 
 ### Fixed
 
+- The OAuth2 token exchange could not complete against GitHub. The request did not send `Accept: application/json`, and GitHub answers a token request with `application/x-www-form-urlencoded` unless it is asked for JSON, so the response was parsed as JSON and failed. Measured against a live deployment: every GitHub sign-in ended in `OAuth2 exchange failed: Token error: error decoding response body` and a 500, for a perfectly good authorization code. Both the exchange and the refresh now ask for JSON. A non-success status from a token endpoint is also reported as one rather than being handed to the parser, and a body that does not parse is described by its status, content type and length. The body itself is never put in the error, because a token endpoint answering in the wrong encoding is answering correctly, and that body holds the access token.
+
+
 - The crate only built because something else in the graph turned on `rand_core`'s `getrandom`, which in practice meant toxi-db. On its own it failed with `no OsRng in the root` out of `hasher.rs`. `argon2` now asks for `std` itself.
 
 ### Documentation
