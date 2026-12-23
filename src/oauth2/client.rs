@@ -59,7 +59,7 @@ impl OAuth2Client {
 
     /// Exchange authorization code for access token with state validation
     pub async fn exchange_code_with_state(&self, code: &str, state: &str, expected_state: &str, code_verifier: Option<&str>) -> Result<TokenResponse> {
-        if state != expected_state {
+        if !states_match(state, expected_state) {
             return Err(AuthError::TokenError("Invalid OAuth2 state".to_string()));
         }
         self.exchange_code(code, code_verifier).await
@@ -161,6 +161,15 @@ pub struct TokenResponse {
     pub scope: Option<String>,
 }
 
+/// Compare the returned `state` against the one we issued without leaking
+/// where they diverge. Length is compared in the clear, the way
+/// `secrets_match` on the provider side does.
+fn states_match(a: &str, b: &str) -> bool {
+    use subtle::ConstantTimeEq;
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && bool::from(a.ct_eq(b))
+}
+
 /// Generate PKCE code verifier and challenge
 pub fn generate_pkce() -> (String, String) {
     use rand::{Rng, distr::{Alphanumeric}};
@@ -248,4 +257,38 @@ async fn decode_userinfo(response: reqwest::Response) -> Result<serde_json::Valu
             body.len()
         ))
     })
+}
+
+#[cfg(test)]
+mod state_comparison {
+    use super::*;
+
+    #[test]
+    fn it_matches_only_the_state_we_issued() {
+        assert!(states_match("xyzzy", "xyzzy"));
+        assert!(!states_match("xyzzy", "xyzzx"));
+        assert!(!states_match("xyzzy", "xyzz"));
+        assert!(!states_match("", "x"));
+        assert!(states_match("", ""));
+    }
+
+    #[tokio::test]
+    async fn a_mismatched_state_is_refused_before_the_code_is_sent() {
+        let client = OAuth2Client::new(OAuth2Config {
+            client_id: "id".into(),
+            client_secret: "secret".into(),
+            redirect_uri: "https://app.example/cb".into(),
+            // Unroutable: reaching it at all means the state check let us past.
+            authorization_endpoint: "http://127.0.0.1:1/authorize".into(),
+            token_endpoint: "http://127.0.0.1:1/token".into(),
+            userinfo_endpoint: None,
+            scopes: vec![],
+        });
+
+        let err = client
+            .exchange_code_with_state("code", "returned", "issued", None)
+            .await
+            .expect_err("a state that is not ours must not be exchanged");
+        assert!(err.to_string().contains("Invalid OAuth2 state"), "{err}");
+    }
 }

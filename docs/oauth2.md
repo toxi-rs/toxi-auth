@@ -114,7 +114,9 @@ async fn callback(
 
 `exchange_code_with_state` compares the returned `state` with the one you
 stored and refuses with `AuthError::TokenError("Invalid OAuth2 state")`
-when they differ, which is the CSRF check. `exchange_code` skips it, so
+when they differ, which is the CSRF check. The comparison is
+constant-time, with the length compared in the clear, the same way the
+provider compares a client secret. `exchange_code` skips the check, so
 call it only when you are checking `state` yourself.
 
 `refresh_token(&refresh_token)` is the fourth call, with the same shape.
