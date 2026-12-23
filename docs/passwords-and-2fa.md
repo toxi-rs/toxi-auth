@@ -160,13 +160,23 @@ matters, keep the last used step in shared storage instead.
 
 ### Storing it
 
+A TOTP secret cannot be hashed: verifying a code means generating it, and
+that needs the original twenty bytes back. So it is encrypted instead,
+with a key your application holds and the database does not.
+`TotpCipher` is AES-256-GCM with a fresh 96 bit nonce per write.
+
 ```rust
-use toxi_auth::security::two_factor;
+use toxi_auth::security::{two_factor, TotpCipher};
 use toxi_db::Database;
 
-async fn enrol(db: &impl Database, user_id: i64, secret: &str) -> toxi_db::Result<()> {
-    two_factor::enable(db, user_id, secret).await?;
-    let stored = two_factor::get_secret(db, user_id).await?; // None unless enabled
+async fn enrol(
+    db: &impl Database,
+    user_id: i64,
+    secret: &str,
+    cipher: &TotpCipher,
+) -> toxi_db::Result<()> {
+    two_factor::enable(db, user_id, secret, cipher).await?;
+    let stored = two_factor::get_secret(db, user_id, cipher).await?; // None unless enabled
     two_factor::disable(db, user_id).await?;
     let _ = stored;
     Ok(())
@@ -175,11 +185,20 @@ async fn enrol(db: &impl Database, user_id: i64, secret: &str) -> toxi_db::Resul
 
 These read and write `users.two_factor_secret` and
 `users.two_factor_enabled`, and `get_secret` returns `None` unless
-`two_factor_enabled` is `1` and the secret is not empty.
+`two_factor_enabled` is `1` and the column holds something. A column that
+will not decrypt under the key you passed is an error rather than a
+`None`, because the wrong key reading as "two-factor is off" waves the
+user through.
 
-The secret is stored as it was generated, so the `users` table holds a
-value that is enough to generate codes. Encrypt that column, or accept
-that a database dump is a 2FA bypass.
+The key is thirty-two bytes, from `TotpCipher::new(&[u8; 32])` or
+`TotpCipher::from_hex`, and it belongs somewhere other than the database
+holding the column. Lose it and every enrolled user enrols again; leak it
+alongside a dump and the encryption bought nothing.
+
+The sealed value is Base64 of nonce, ciphertext and tag, 76 characters
+for a secret from `generate_secret`, so give `two_factor_secret` a
+`VARCHAR(96)`. The same secret seals differently every time, so do not
+search or index on that column.
 
 ## Email verification and password reset
 
@@ -227,7 +246,7 @@ The tables:
 -- users, the columns these helpers touch
 verification_token  VARCHAR(64)
 email_verified      INTEGER NOT NULL DEFAULT 0
-two_factor_secret   VARCHAR(64)
+two_factor_secret   VARCHAR(96)
 two_factor_enabled  INTEGER NOT NULL DEFAULT 0
 
 CREATE TABLE password_reset_tokens (
@@ -241,10 +260,12 @@ CREATE TABLE password_reset_tokens (
 
 Points worth knowing:
 
-- Both kinds of token are stored as generated, not hashed. Anyone who can
-  read the table can verify an email or reset a password. They are short
-  lived and single use, which is not the same as being safe at rest; index
-  `token`, and treat these tables as secret material.
+- Both kinds of token are stored as the SHA-256 of what was mailed out,
+  and looked up by that digest, so the value in the row cannot be
+  replayed. The string `create_token` returns is the only copy. The token
+  is 32 random bytes, so a plain digest is enough: there is nothing to
+  grind and nothing to rainbow-table. The column still holds 64
+  characters.
 - `verify_token` reads the user id with `try_get` and propagates a read
   failure as an error. It does not default, because a column that cannot
   be read defaulting to `0` is a valid reset token for whoever user 0 is.

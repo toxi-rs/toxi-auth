@@ -19,8 +19,9 @@ toxi-auth = { version = "4", default-features = false }
 ## What `database` gates
 
 It is the feature that decides whether `toxi-db` is in your build at all.
-With it off, `toxi-db` and the direct `sqlx` dependency are not compiled,
-and what is left is the half of this crate that needs no storage:
+With it off, `toxi-db`, the direct `sqlx` dependency and `chrono` are not
+compiled, and what is left is the half of this crate that needs no
+storage:
 
 - JWT: `Claims`, `JwtManager`, `create_token`, `verify_token`,
   `AuthMiddleware`, `AuthLayer`.
@@ -31,7 +32,8 @@ and what is left is the half of this crate that needs no storage:
   `verify_password_or_dummy`.
 - The `Role` and `Permission` types, as plain structs.
 - The TOTP maths: `two_factor::generate_secret`, `verify_code`,
-  `generate_provisioning_uri`, `TotpGuard` and `CodeCheck`.
+  `generate_provisioning_uri`, `TotpGuard` and `CodeCheck`, along with
+  `TotpCipher`, which seals a secret for storage.
 - Token generation: `email_verification::generate_token` and
   `password_reset::generate_token`.
 

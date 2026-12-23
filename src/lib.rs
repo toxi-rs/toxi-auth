@@ -14,7 +14,7 @@
 //! | [`rbac`] | the `Role` and `Permission` types | always |
 //! | [`session`] | sessions and their stores | always; Redis store behind `redis` |
 //! | [`session_middleware`] | the session cookie layer | always |
-//! | [`security`] | email verification, password reset, TOTP | always; the stores behind `database` |
+//! | [`security`] | email verification, password reset, TOTP, [`TotpCipher`] | always; the stores behind `database` |
 //! | [`authorization`] | `RequireRole`, `RequirePermission`, [`Granted`] | `database` |
 //! | [`api_key`], [`api_key_middleware`] | API keys | `database` |
 //! | [`oauth2`] | OAuth2 client and provider | `oauth2` |
@@ -141,7 +141,7 @@ pub use api_key_middleware::ApiKeyMiddleware;
 /// Security utilities: email verification, password reset, and 2FA.
 pub mod security;
 /// Re-exports from the `security` module.
-pub use security::{email_verification, password_reset, two_factor};
+pub use security::{email_verification, password_reset, two_factor, TotpCipher};
 
 use thiserror::Error;
 

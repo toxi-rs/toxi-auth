@@ -1,4 +1,20 @@
+/// AES-256-GCM for the one secret here that has to be recoverable.
+pub mod cipher;
 
+pub use cipher::TotpCipher;
+
+/// What goes in the column for a single-use token.
+///
+/// The token itself is 32 random bytes, so a plain SHA-256 is enough:
+/// there is no password to grind and nothing to rainbow-table. This is the
+/// same digest the session store and the API key store write.
+#[cfg(feature = "database")]
+fn store_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
 
 /// Email verification module
 pub mod email_verification {
@@ -13,7 +29,10 @@ pub mod email_verification {
         hex::encode(random_bytes)
     }
     
-    /// Store verification token for user
+    /// Store a verification token for a user, and hand back the token.
+    ///
+    /// The row holds the SHA-256 of the token, so the returned string is
+    /// the only copy. Mail it; it cannot be read back out.
     #[cfg(feature = "database")]
     pub async fn create_token<D: toxi_db::Database + ?Sized>(
         db: &D,
@@ -24,14 +43,16 @@ pub mod email_verification {
         let query = toxi_db::query(
             "UPDATE users SET verification_token = ? WHERE id = ?"
         )
-            .bind(&token)
+            .bind(super::store_token(&token))
             .bind(user_id);
         db.execute_sql(query).await?;
-        
+
         Ok(token)
     }
-    
-    /// Verify email with token
+
+    /// Verify an email address with the token that was mailed out.
+    ///
+    /// Matched by digest against the stored column.
     #[cfg(feature = "database")]
     pub async fn verify_email<D: toxi_db::Database + ?Sized>(
         db: &D,
@@ -41,7 +62,7 @@ pub mod email_verification {
             "UPDATE users SET email_verified = 1, verification_token = NULL
              WHERE verification_token = ?"
         )
-            .bind(token);
+            .bind(super::store_token(token));
         let rows = db.execute_sql(query).await?;
         Ok(rows > 0)
     }
@@ -80,7 +101,10 @@ pub mod password_reset {
         hex::encode(random_bytes)
     }
     
-    /// Create password reset token (valid for 1 hour)
+    /// Create a password reset token, valid for an hour.
+    ///
+    /// `password_reset_tokens.token` holds the SHA-256 of the token, so
+    /// the returned string is the only copy.
     #[cfg(feature = "database")]
     pub async fn create_token<D: toxi_db::Database + ?Sized>(
         db: &D,
@@ -95,7 +119,7 @@ pub mod password_reset {
              VALUES (?, ?, ?, ?)"
         )
             .bind(user_id)
-            .bind(&token)
+            .bind(super::store_token(&token))
             .bind(expires_at)
             .bind(now);
         db.execute_sql(query).await?;
@@ -103,7 +127,9 @@ pub mod password_reset {
         Ok(token)
     }
     
-    /// Verify reset token and return user_id
+    /// Verify a reset token and return the user it belongs to.
+    ///
+    /// Matched by digest against the stored column.
     #[cfg(feature = "database")]
     pub async fn verify_token<D: toxi_db::Database + ?Sized>(
         db: &D,
@@ -115,7 +141,7 @@ pub mod password_reset {
             "SELECT user_id FROM password_reset_tokens
              WHERE token = ? AND expires_at > ?"
         )
-            .bind(token)
+            .bind(super::store_token(token))
             .bind(now);
 
         let row = db.fetch_one_sql(query).await?;
@@ -140,7 +166,7 @@ pub mod password_reset {
         let query = toxi_db::query(
             "DELETE FROM password_reset_tokens WHERE token = ?"
         )
-            .bind(token);
+            .bind(super::store_token(token));
         db.execute_sql(query).await?;
         Ok(())
     }
@@ -175,18 +201,27 @@ pub mod two_factor {
         base64::engine::general_purpose::STANDARD.encode(random_bytes)
     }
     
-    /// Enable 2FA for user
+    /// Enable 2FA for a user, storing the secret encrypted.
+    ///
+    /// `users.two_factor_secret` holds the output of
+    /// [`TotpCipher::seal`](super::TotpCipher::seal), so a read of the
+    /// table on its own does not generate codes.
     #[cfg(feature = "database")]
     pub async fn enable<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
         secret: &str,
+        cipher: &super::TotpCipher,
     ) -> toxi_db::Result<()> {
+        let sealed = cipher
+            .seal(secret)
+            .map_err(|e| toxi_db::sqlx::Error::Encode(Box::new(e)))?;
+
         let query = toxi_db::query(
             "UPDATE users SET two_factor_secret = ?, two_factor_enabled = 1
              WHERE id = ?"
         )
-            .bind(secret)
+            .bind(sealed)
             .bind(user_id);
         db.execute_sql(query).await?;
         Ok(())
@@ -247,11 +282,17 @@ pub mod two_factor {
         None
     }
     
-    /// Get user's 2FA secret
+    /// Get a user's 2FA secret, decrypted.
+    ///
+    /// `None` unless `two_factor_enabled` is 1 and the column holds
+    /// something. A column that will not decrypt under `cipher` is an
+    /// error, not a `None`: it means the wrong key, and treating that as
+    /// "2FA is off" would wave the user straight through.
     #[cfg(feature = "database")]
     pub async fn get_secret<D: toxi_db::Database + ?Sized>(
         db: &D,
         user_id: i64,
+        cipher: &super::TotpCipher,
     ) -> toxi_db::Result<Option<String>> {
         let query = toxi_db::query(
             "SELECT two_factor_secret, two_factor_enabled FROM users WHERE id = ?"
@@ -263,8 +304,11 @@ pub mod two_factor {
         if let Some(row) = row {
             let enabled: i64 = row.try_get("two_factor_enabled").unwrap_or(0);
             if enabled == 1 {
-                let secret: String = row.try_get("two_factor_secret").unwrap_or_default();
-                if !secret.is_empty() {
+                let stored: String = row.try_get("two_factor_secret").unwrap_or_default();
+                if !stored.is_empty() {
+                    let secret = cipher
+                        .open(&stored)
+                        .map_err(|e| toxi_db::sqlx::Error::Decode(Box::new(e)))?;
                     return Ok(Some(secret));
                 }
             }

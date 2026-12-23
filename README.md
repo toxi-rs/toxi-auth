@@ -261,10 +261,11 @@ Treat keys accepted that way as disclosed. See
 | Passwords | Argon2id, fresh random salt per password from `OsRng` |
 | Session ids | stored under SHA-256 of the id; Redis holds the hash in the record too |
 | API keys | stored as SHA-256 hex; the plaintext is returned once |
-| Password reset and email verification tokens | 32 random bytes, hex, stored as written |
-| TOTP secrets | 20 random bytes, stored Base64; the enrolment URI carries the same bytes as unpadded Base32 |
+| Password reset and email verification tokens | 32 random bytes, hex; stored and matched as SHA-256 hex, the plaintext mailed once |
+| TOTP secrets | 20 random bytes; stored AES-256-GCM sealed under a key you hold, since verifying a code needs the bytes back. The enrolment URI carries the same bytes as unpadded Base32 |
 | TOTP code comparison | constant-time, over a window of the current step plus or minus one |
 | OAuth2 client secret, at the provider | constant-time; the length is compared in the clear |
+| OAuth2 `state`, at the client | constant-time; the length is compared in the clear |
 | An API key in the query string | refused unless `allow_query_param()` |
 | An expired session | refused on read, and removed |
 | A replayed TOTP code | refused; a verified code consumes its step |
