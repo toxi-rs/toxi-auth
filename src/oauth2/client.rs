@@ -27,7 +27,12 @@ impl OAuth2Client {
     pub fn new(config: OAuth2Config) -> Self {
         Self {
             config,
-            http_client: Client::new(),
+            // GitHub's API refuses a request with no User-Agent, and
+            // reqwest sends none of its own.
+            http_client: Client::builder()
+                .user_agent(concat!("toxi-auth/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .unwrap_or_else(|_| Client::new()),
         }
     }
 
@@ -95,16 +100,12 @@ impl OAuth2Client {
         let response = self.http_client
             .get(endpoint)
             .bearer_auth(access_token)
+            .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
             .map_err(|e| AuthError::TokenError(e.to_string()))?;
 
-        let userinfo = response
-            .json::<serde_json::Value>()
-            .await
-            .map_err(|e| AuthError::TokenError(e.to_string()))?;
-
-        Ok(userinfo)
+        decode_userinfo(response).await
     }
 
     /// Refresh access token
@@ -191,6 +192,42 @@ async fn decode_token(response: reqwest::Response) -> Result<TokenResponse> {
         AuthError::TokenError(format!(
             "token endpoint answered {status} with content-type {content_type}, \
              {} bytes, which did not parse as a token: {e}",
+            body.len()
+        ))
+    })
+}
+
+/// Read a userinfo response, saying what arrived when it is not JSON.
+///
+/// A refusal carries its body, because an endpoint that turns a request
+/// down says why in there and that message is worth having. A success
+/// that will not parse does not, because that body is the user's profile.
+async fn decode_userinfo(response: reqwest::Response) -> Result<serde_json::Value> {
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("none")
+        .to_string();
+
+    let body = response
+        .bytes()
+        .await
+        .map_err(|e| AuthError::TokenError(e.to_string()))?;
+
+    if !status.is_success() {
+        let said = String::from_utf8_lossy(&body);
+        let said: String = said.chars().take(200).collect();
+        return Err(AuthError::TokenError(format!(
+            "userinfo endpoint answered {status}, content-type {content_type}: {said}"
+        )));
+    }
+
+    serde_json::from_slice(&body).map_err(|e| {
+        AuthError::TokenError(format!(
+            "userinfo endpoint answered {status} with content-type {content_type}, \
+             {} bytes, which did not parse: {e}",
             body.len()
         ))
     })

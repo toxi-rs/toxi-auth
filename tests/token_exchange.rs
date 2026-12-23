@@ -147,3 +147,73 @@ async fn a_refusal_says_the_status() {
 
     assert!(err.contains("401"), "{err}");
 }
+
+/// GitHub refuses a request with no User-Agent, and reqwest sends none.
+#[tokio::test]
+async fn the_userinfo_request_names_itself_and_asks_for_json() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let seen = Arc::new(Mutex::new(String::new()));
+    let recorded = seen.clone();
+
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = vec![0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            *recorded.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = r#"{"login":"someone","id":1}"#;
+            let _ = socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+
+    let mut cfg = config("http://unused/token".to_string());
+    cfg.userinfo_endpoint = Some(format!("http://{addr}/user"));
+    let client = OAuth2Client::new(cfg);
+
+    let info = client.get_userinfo("gho_test").await.expect("userinfo");
+    assert_eq!(info["login"], "someone");
+
+    let request = seen.lock().unwrap().to_ascii_lowercase();
+    assert!(request.contains("user-agent:"), "no user-agent sent:\n{request}");
+    assert!(request.contains("accept: application/json"), "{request}");
+}
+
+/// A refusal carries its reason, which is what makes it diagnosable.
+#[tokio::test]
+async fn a_refused_userinfo_says_why() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = vec![0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let body = "Request forbidden by administrative rules. Please make sure your request has a User-Agent header.";
+            let _ = socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+
+    let mut cfg = config("http://unused/token".to_string());
+    cfg.userinfo_endpoint = Some(format!("http://{addr}/user"));
+    let client = OAuth2Client::new(cfg);
+
+    let err = client.get_userinfo("gho_test").await.expect_err("403").to_string();
+    assert!(err.contains("403"), "{err}");
+    assert!(err.contains("User-Agent"), "the reason did not survive: {err}");
+}
