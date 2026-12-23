@@ -1,3 +1,6 @@
+// API keys are behind `database`, and so is this file.
+#![cfg(feature = "database")]
+
 use toxi_db::Database;
 use toxi_auth::{ApiKey, ApiKeyMiddleware};
 use std::sync::Arc;

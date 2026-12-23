@@ -1,3 +1,6 @@
+// Roles and permissions are behind `database`, and so is this file.
+#![cfg(feature = "database")]
+
 use toxi_db::Database;
 use toxi_auth::{Role, Permission, AuthorizationService};
 use std::sync::Arc;

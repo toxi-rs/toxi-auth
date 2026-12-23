@@ -1,6 +1,9 @@
 //! The guard contract: `require` refuses, `check` answers, and the answer
 //! comes back in a type that cannot be dropped by a `?`.
 
+// The guards it exercises are behind `database`.
+#![cfg(feature = "database")]
+
 use std::sync::Arc;
 
 use toxi_auth::{Granted, RequirePermission, RequireRole};
