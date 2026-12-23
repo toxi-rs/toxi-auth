@@ -92,6 +92,23 @@ impl OAuth2Client {
         decode_token(response).await
     }
 
+    /// Fetch any resource the access token is good for.
+    ///
+    /// Some providers keep parts of a profile behind a second endpoint.
+    /// GitHub is the common one: `/user` reports `email: null` unless the
+    /// address is public, and the verified list lives at `/user/emails`.
+    pub async fn get_resource(&self, url: &str, access_token: &str) -> Result<serde_json::Value> {
+        let response = self.http_client
+            .get(url)
+            .bearer_auth(access_token)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|e| AuthError::TokenError(e.to_string()))?;
+
+        decode_userinfo(response).await
+    }
+
     /// Get user info from the provider's userinfo endpoint
     pub async fn get_userinfo(&self, access_token: &str) -> Result<serde_json::Value> {
         let endpoint = self.config.userinfo_endpoint.as_ref()
