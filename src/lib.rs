@@ -178,3 +178,40 @@ pub enum AuthError {
 
 /// Crate-level result alias using [`AuthError`].
 pub type Result<T> = std::result::Result<T, AuthError>;
+
+// The README and the pages under docs/ are compiled as doctests, so an
+// example that stops matching the code fails the build instead of sitting
+// there misleading someone. Each page is gated on the features its
+// examples need.
+#[cfg(doctest)]
+mod prose {
+    #[doc = include_str!("../docs/features.md")]
+    pub struct Features;
+
+    #[doc = include_str!("../docs/jwt.md")]
+    pub struct Jwt;
+
+    #[cfg(feature = "redis")]
+    #[doc = include_str!("../docs/sessions.md")]
+    pub struct Sessions;
+
+    #[cfg(feature = "database")]
+    #[doc = include_str!("../docs/passwords-and-2fa.md")]
+    pub struct PasswordsAnd2fa;
+
+    #[cfg(feature = "database")]
+    #[doc = include_str!("../docs/authorization.md")]
+    pub struct Authorization;
+
+    #[cfg(feature = "database")]
+    #[doc = include_str!("../docs/api-keys.md")]
+    pub struct ApiKeys;
+
+    #[cfg(feature = "oauth2")]
+    #[doc = include_str!("../docs/oauth2.md")]
+    pub struct OAuth2;
+
+    #[cfg(all(feature = "database", feature = "redis"))]
+    #[doc = include_str!("../README.md")]
+    pub struct Readme;
+}

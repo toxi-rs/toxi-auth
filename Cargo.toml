@@ -43,6 +43,11 @@ urlencoding = "2.1"
 
 sqlx = { version = "0.8.6", default-features = false, features = ["derive"], optional = true }
 
+[dev-dependencies]
+# The configuration examples in the docs read secrets through Config, and
+# the docs are compiled, so the crate has to be here to compile them.
+toxi-config = { version = "4" }
+
 [features]
 default = ["database", "redis", "oauth2"]
 # Roles, permissions, API keys and the token stores, which all read and
