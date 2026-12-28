@@ -18,9 +18,7 @@ toxi-auth = { version = "4", default-features = false }
 
 ## What `database` gates
 
-It is the feature that decides whether `toxi-db` is in your build at all.
-With it off, `toxi-db`, the direct `sqlx` dependency and `chrono` are not
-compiled, and what is left is the half of this crate that needs no
+With it off, `toxi-db` and sqlx are not compiled. What remains needs no
 storage:
 
 - JWT: `Claims`, `JwtManager`, `create_token`, `verify_token`,
@@ -51,7 +49,7 @@ What goes with it:
 
 ## Through the facade
 
-The facade's names are different, and the mapping is not one to one:
+The facade uses different names:
 
 | Facade feature | Turns on |
 |---|---|
@@ -60,17 +58,10 @@ The facade's names are different, and the mapping is not one to one:
 | `auth-oauth2` | `auth`, and `toxi-auth/oauth2` |
 | `auth-redis` | `auth`, and `toxi-auth/redis` |
 
-Two consequences worth stating, because they are the ones that bite:
-
-**`auth` on its own no longer brings the database half.** The facade takes
-`toxi-auth` with `default-features = false`, so `features = ["auth"]`
-without `database` is a real build that compiles no ORM. That is the point:
-an application doing JWT and sessions against its own storage should not
-have to compile `toxi-db`. If you want the role and permission guards, ask
-for `database` as well.
-
-**OAuth2 and the Redis session store are not part of `auth`.** They have
-their own facade features:
+`auth` on its own does not include the database parts, so an app doing JWT
+and sessions against its own storage does not compile `toxi-db`. Add
+`database` for the role and permission guards. OAuth2 and Redis sessions
+have their own facade features:
 
 ```toml
 # The defaults: database, auth, templates, utils.
@@ -83,8 +74,8 @@ toxi = { version = "4", features = ["auth", "database", "auth-oauth2", "auth-red
 toxi = { version = "4", default-features = false, features = ["auth"] }
 ```
 
-`toxi = "4"` on its own is unchanged, because `database` is one of the
-facade's defaults and it turns `toxi-auth/database` back on.
+`toxi = "4"` includes the database parts, because `database` is a facade
+default.
 
 ## Reaching for something that is not compiled
 
@@ -102,11 +93,7 @@ build without it has `new` and `new_memory` only.
 
 ## The sqlx dependency
 
-With `database` on, `toxi-auth` declares `sqlx` with `derive` and nothing
-else, and gets the drivers through `toxi-db`. It uses `toxi_db::query` and
-the `_sql` methods for every statement it runs, so each one is translated
-for the backend rather than reaching PostgreSQL with `?` placeholders.
-
-If you need more of sqlx than `derive` in your own code, depend on it
+With `database` on, `toxi-auth` runs its SQL through `toxi-db`, so it works
+on SQLite, PostgreSQL and MySQL. If you need more of sqlx than `derive` in your own code, depend on it
 yourself at a semver-compatible version, or turn on `toxi-db`'s `sqlx-full`
 feature. See toxi-db's `docs/bring-your-own-orm.md`.

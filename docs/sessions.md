@@ -45,8 +45,7 @@ assert!(sessions.get(&id).await?.is_none());
 ```
 
 `create` returns the session id, which is the value that goes in the
-cookie. `get` hands back an `Arc<Session>`, so attaching a session to a
-request is a reference count rather than a copy of its data.
+cookie. `get` returns an `Arc<Session>`.
 
 `SessionManager` is `Clone` and holds an `Arc<dyn SessionStore>`, so put
 one in application state and clone it where you need it.
@@ -71,25 +70,18 @@ assert!(store.get(&id).await?.is_none());
 # }
 ```
 
-The in-memory store also sweeps expired entries when it is asked to store
-a new one and already holds 1024 or more, so a process that keeps creating
-sessions for users who never come back does not grow without bound.
-`cleanup_expired()` sweeps on demand and returns how many went.
+The in-memory store also clears expired entries on its own once it holds
+1024 or more. `cleanup_expired()` clears them on demand and returns how
+many went.
 
-Redis expires its own keys: `create` sets a TTL of
-`expires_at - created_at`, and `cleanup_expired` is therefore a no-op that
-returns 0. Note that the TTL is computed from `created_at`, so a session
-renewed with `renew` and written back through `update` gets a TTL measured
-from when it was first created, not from now.
+Redis expires its own keys, so `cleanup_expired` returns 0 there. The Redis
+TTL is measured from `created_at`, so a session extended with `renew` and
+saved with `update` still expires on its original Redis TTL.
 
 ## Ids are stored hashed
 
-A session id is a bearer credential: whoever has it is the user. Both
-stores therefore key on the SHA-256 of the id rather than the id itself, so
-a dump of the store yields hashes rather than cookies. The Redis store goes
-one further and replaces the `id` field inside the stored record with the
-hash too, then puts the real id back on the way out, because the caller is
-the only party that should be holding it.
+Both stores key sessions on the SHA-256 of the id, so a copy of the store
+does not contain usable cookies. You always pass and receive the real id.
 
 ```rust
 use toxi_auth::{InMemorySessionStore, Session, SessionStore};
@@ -104,16 +96,12 @@ assert!(store.get(&id).await?.is_some());
 # }
 ```
 
-This is a storage-key change, so sessions written by 3.x do not resolve
-against a 4.0.0 store. Everyone holding one is signed out, unless you drain
-them.
+## Upgrading from 3.x
 
-## Draining 3.x sessions
-
-`RedisSessionStore::with_legacy_lookup` builds a store that, on a miss
-against the hashed key, also looks under the raw id. When it finds one it
-rewrites the session under its hash and deletes the old key, so each
-session migrates the first time its owner shows up.
+Sessions stored by 3.x are keyed by the raw id and are not found by a 4.x
+store. To keep users signed in through the upgrade, use
+`RedisSessionStore::with_legacy_lookup` for a while: it finds old sessions
+and moves each one to the new key the first time its owner returns.
 
 ```rust
 use toxi_auth::RedisSessionStore;
@@ -129,13 +117,9 @@ let plain = RedisSessionStore::new(redis_url, "sess")?;
 # }
 ```
 
-It is a migration aid and not a setting to keep. While it is on, the old
-raw-id keys are still usable credentials, which is the property the hashing
-removed. Turn it off once the longest session TTL you issued before the
-upgrade has passed.
-
-There is no legacy lookup for the in-memory store, because an in-memory
-store is empty after a restart anyway.
+Switch back to `RedisSessionStore::new` once the longest pre-upgrade
+session has expired, since old keys stay usable while the lookup is on.
+The in-memory store needs nothing: it is empty after a restart.
 
 ## Redis
 
@@ -159,17 +143,15 @@ with the URL named in the file and held by the host:
 session_url = "${REDIS_URL:-redis://127.0.0.1:6379}"
 ```
 
-The `${NAME:-default}` form covers a developer who has set nothing, while
-production supplies `REDIS_URL` and the file does not carry it.
+`${NAME:-default}` gives local development a default while production
+sets `REDIS_URL`.
 
 The prefix is the first half of every key, so `sess` gives
 `sess:<sha256 of the id>`. Use different prefixes for different
 applications on one Redis.
 
-Every method opens a multiplexed async connection from the client, which
-is cheap and shared. Redis errors arrive as
-`AuthError::HashError(String)`, which is the variant that carries a
-message rather than a hashing-specific one.
+Redis errors are returned as `AuthError::HashError(String)` with the Redis
+message.
 
 ## Middleware
 
@@ -196,17 +178,14 @@ What it puts in the extensions, when a session resolved:
 The `i64` is what the role and permission guards read, so a `user_id` that
 is a UUID string will not reach them.
 
-The middleware refreshes the cookie on a request that carried a live
-session. It does not create one: a request with no cookie, or with a
-cookie naming a session that is gone or expired, runs with no session in
-the extensions and gets no `Set-Cookie` back. Creating the session at
-sign-in, and setting the cookie then, is yours.
+The middleware refreshes the cookie when the request carried a live
+session. It does not create sessions: create one at sign-in and set the
+cookie in that response.
 
 ## Writing your own store
 
-`SessionStore` is five async methods and nothing in the crate assumes a
-particular backend. It is an `#[async_trait]` trait, so you need
-`async-trait` as a dependency of your own:
+`SessionStore` has five async methods. It uses `#[async_trait]`, so add
+`async-trait` to your dependencies:
 
 ```toml
 async-trait = "0.1"
@@ -239,5 +218,5 @@ impl SessionStore for Nowhere {
 }
 ```
 
-If you write one, hash the id before you use it as a key, and apply
-`Session::is_expired` on read. Neither is done for you by the trait.
+In your own store, hash the id before using it as a key and check
+`Session::is_expired` on read.

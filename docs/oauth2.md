@@ -36,11 +36,9 @@ fn github(config: &Config) -> Result<OAuth2Client, String> {
 }
 ```
 
-A `$NAME` with no value behind it and no `${NAME:-default}` stops the load
-and names the key that wanted it, so a deployment missing
-`GITHUB_CLIENT_SECRET` fails at startup rather than at the token endpoint.
-`${PUBLIC_URL:-http://localhost:3000}` is the form that keeps a developer
-working with nothing set.
+A `$NAME` with no value and no `${NAME:-default}` fails the config load at
+startup and names the key. `${PUBLIC_URL:-http://localhost:3000}` gives
+local development a default.
 
 `Config::get` also falls back to the environment for a plain name, so
 `config.get::<String>("GITHUB_CLIENT_SECRET")` reads an exported variable
@@ -114,10 +112,8 @@ async fn callback(
 
 `exchange_code_with_state` compares the returned `state` with the one you
 stored and refuses with `AuthError::TokenError("Invalid OAuth2 state")`
-when they differ, which is the CSRF check. The comparison is
-constant-time, with the length compared in the clear, the same way the
-provider compares a client secret. `exchange_code` skips the check, so
-call it only when you are checking `state` yourself.
+when they differ. This protects against CSRF. `exchange_code` skips the
+check, so use it only when you check `state` yourself.
 
 `refresh_token(&refresh_token)` is the fourth call, with the same shape.
 
@@ -127,14 +123,9 @@ method. Store the verifier against the user's session, not in the URL.
 
 A `TokenResponse` from the client half carries `access_token`,
 `token_type`, and `expires_in`, `refresh_token` and `scope` as `Option`s,
-since not every provider sends all of them. The response body is parsed as
-JSON; a provider that answers `application/x-www-form-urlencoded` by
-default, as GitHub does unless asked otherwise, will not parse.
-
-An HTTP error status is not checked before parsing, so a provider's error
-response surfaces as a JSON deserialisation failure inside
-`AuthError::TokenError`. Read the message rather than assuming the network
-failed.
+since not every provider sends all of them. The token response must be
+JSON. An error from the provider shows up as a parse failure inside
+`AuthError::TokenError`, so read its message.
 
 ## Being the provider
 
@@ -192,15 +183,10 @@ assert_eq!(token.expires_in, 3600);
 
 In order:
 
-1. The code exists. It is removed from the store as it is read, so a code
-   is good for exactly one exchange whatever happens next.
+1. The code exists. A code works for one exchange only.
 2. The client is registered.
-3. The client secret matches, compared in constant time. The lengths are
-   compared in the clear first, which is not the thing worth hiding: a
-   matching prefix is.
-4. The code was issued to this client. RFC 6749 section 4.1.3 requires it,
-   and without it a second registered client with a valid secret of its
-   own could spend the first one's code.
+3. The client secret matches (constant-time comparison).
+4. The code was issued to this client.
 5. The `redirect_uri`, when the request carries one, matches the one the
    code was issued against.
 6. The code has not expired. Codes live ten minutes.
@@ -211,25 +197,15 @@ In order:
 `authorize` checks that the client is registered and that the
 `redirect_uri` is one of its registered ones, before issuing anything.
 
-### What it does not do
+### Limits
 
-The provider is in-process and in-memory: codes and clients live in
-`HashMap`s behind `RwLock`s, so they are gone on restart and not shared
-between processes.
+- Clients and codes are kept in memory, so they are lost on restart and not
+  shared between processes. Unredeemed codes are kept until the process
+  ends.
+- Issued tokens are random UUIDs. They are not stored or validated, and
+  there is no introspection, revocation or refresh endpoint.
+- Only the authorization code grant is supported. `scope` is accepted but
+  not enforced.
 
-The issued access and refresh tokens are v4 UUIDs. Nothing stores them and
-nothing validates them: `expires_in` is reported as 3600 but no expiry is
-recorded, and there is no introspection, revocation or refresh endpoint.
-Those are yours to build on top, and the `refresh_token` field of
-`TokenRequest` is carried but not acted on.
-
-`response_type` and `scope` from the authorization request are accepted
-and not acted on either. `GrantType` and `ClientCredentialsGrant` exist as
-types; only the authorization code path is implemented.
-
-Expired codes are not swept. A code that is never redeemed stays in the
-map until the process ends.
-
-Use this for a first-party partner integration you control. For a public
-authorization server, you want token storage, revocation and a scope model
-that this does not have.
+It suits a partner integration you control. A public authorization server
+needs token storage, revocation and scopes on top.

@@ -25,26 +25,18 @@ per password drawn from `OsRng`. `PasswordHasher::hash` and
 `PasswordHasher::verify` are the same two functions as associated
 functions.
 
-`verify_password` answers `Ok(false)` for a wrong password and
-`Err(AuthError::HashError)` for a stored string that is not a parseable
-PHC hash, so the two cases are distinguishable: the first is a failed
-sign-in, the second is bad data.
+`verify_password` returns `Ok(false)` for a wrong password and
+`Err(AuthError::HashError)` when the stored string is not a valid hash.
 
-The hash is a self-describing PHC string carrying the algorithm, the
-parameters and the salt, so raising the parameters later does not
-invalidate what is stored. Old hashes keep verifying with the parameters
-they were made with; rehash on a successful sign-in if you want to move
-them forward.
+The hash string records its own parameters and salt, so older hashes keep
+working if the parameters change.
 
 ## Not leaking which accounts exist
 
-A sign-in that skips the hash when the address is unknown answers in
-microseconds where a real account takes tens of milliseconds. That
-difference is a list of your users, readable from outside.
-
-`verify_password_or_dummy` takes `Option<&str>` and, when it is `None`,
-verifies against a fixed Argon2id hash at the same parameters before
-returning `false`:
+If sign-in skips hashing for unknown addresses, it answers much faster,
+and the timing reveals which accounts exist. `verify_password_or_dummy`
+takes `Option<&str>` and, when it is `None`, does the same hashing work
+before returning `false`:
 
 ```rust
 use toxi_auth::verify_password_or_dummy;
@@ -56,12 +48,8 @@ assert!(!verify_password_or_dummy("whatever", stored.as_deref())?);
 # }
 ```
 
-Two things to be honest about. Nothing in this crate calls it, because
-there is no sign-in function here to call it from: it is a helper you have
-to reach for. And it only buys you anything if the rest of the handler is
-shaped to match. A handler that returns early on an unknown address, or
-that answers "no such user" and "wrong password" differently, still tells
-the caller which addresses exist.
+Call it from your sign-in handler, and give the same answer for "no such
+user" and "wrong password":
 
 ```rust
 use toxi_auth::verify_password_or_dummy;
@@ -97,20 +85,10 @@ assert!(uri.contains("period=30"));
 # }
 ```
 
-`generate_secret` is 20 random bytes, Base64 encoded. That Base64 is what
-you store and what `verify_code` expects.
-
-The URI carries the same twenty bytes as unpadded RFC 4648 Base32, which
-is what the `otpauth` scheme defines and what every authenticator app
-reads. Base64 and Base32 are different encodings of the same bytes, so the
-two forms are not interchangeable and the conversion happens inside
-`generate_provisioning_uri`. A secret that is not the Base64 this module
-produces is `AuthError::InvalidSecret` rather than a URI that scans and
-then never verifies.
-
-The algorithm, digit count and period are written into the URI rather than
-left to the app's defaults, so what the app shows is what the verifier
-expects: SHA-1, six digits, thirty seconds.
+`generate_secret` is 20 random bytes, Base64 encoded. Store that string;
+`verify_code` and `TotpGuard` expect it. The URI encodes it as Base32 for
+authenticator apps, with SHA-1, six digits and a thirty second period. A
+secret not made by `generate_secret` returns `AuthError::InvalidSecret`.
 
 ### Checking a code
 
@@ -134,36 +112,25 @@ match guard.check(42, &secret, "000000") {
 # }
 ```
 
-What the guard adds over a bare verification:
+What the guard does:
 
-- **Replay.** A code is valid for a 90 second window, so an intercepted
-  one is usable until that window passes. The guard records the counter
-  step a code belonged to and refuses anything at or below it, per user.
-- **Guessing.** Six digits is a million possibilities, and a window holds
-  three steps. Without a limit, that is reachable. The guard allows five
-  attempts per user per minute by default, and answers `RateLimited`
-  after that, including for a correct code.
-- A successful check resets the attempt counter.
+- **Stops reuse.** Each code works once per user.
+- **Limits guessing.** Five attempts per user per minute by default. After
+  that it answers `RateLimited`, even for a correct code.
+- A successful check resets the attempt count.
 
-Code comparison is constant time, through `subtle::ConstantTimeEq`,
-against each step in the window.
+Codes are accepted for the current 30 second step plus or minus one.
 
-`verify_code(secret, code)` is the bare check: no replay protection, no
-throttling, the same code accepted for the whole window, unlimited
-attempts. It is there for a second factor on something that is not a
-sign-in, and for tests.
+`verify_code(secret, code)` is the bare check with no reuse or rate
+limits. Use it for tests or a second factor outside sign-in.
 
-The guard's state is a `HashMap` in the process, swept once it holds 1024
-users. A deployment running several processes gets one guard per process,
-and a code replayed against a different process will be accepted. If that
-matters, keep the last used step in shared storage instead.
+The guard's state lives in the process. With several processes, each has
+its own, so keep the last used step in shared storage if that matters.
 
 ### Storing it
 
-A TOTP secret cannot be hashed: verifying a code means generating it, and
-that needs the original twenty bytes back. So it is encrypted instead,
-with a key your application holds and the database does not.
-`TotpCipher` is AES-256-GCM with a fresh 96 bit nonce per write.
+A TOTP secret is needed to check codes, so it is encrypted rather than
+hashed, with a key your application holds. `TotpCipher` uses AES-256-GCM.
 
 ```rust
 use toxi_auth::security::{two_factor, TotpCipher};
@@ -185,20 +152,15 @@ async fn enrol(
 
 These read and write `users.two_factor_secret` and
 `users.two_factor_enabled`, and `get_secret` returns `None` unless
-`two_factor_enabled` is `1` and the column holds something. A column that
-will not decrypt under the key you passed is an error rather than a
-`None`, because the wrong key reading as "two-factor is off" waves the
-user through.
+`two_factor_enabled` is `1` and the column holds something. A value that
+does not decrypt with your key is an error.
 
-The key is thirty-two bytes, from `TotpCipher::new(&[u8; 32])` or
-`TotpCipher::from_hex`, and it belongs somewhere other than the database
-holding the column. Lose it and every enrolled user enrols again; leak it
-alongside a dump and the encryption bought nothing.
+The key is 32 bytes, from `TotpCipher::new(&[u8; 32])` or
+`TotpCipher::from_hex`. Keep it outside the database. If it is lost, users
+must enrol again.
 
-The sealed value is Base64 of nonce, ciphertext and tag, 76 characters
-for a secret from `generate_secret`, so give `two_factor_secret` a
-`VARCHAR(96)`. The same secret seals differently every time, so do not
-search or index on that column.
+The stored value is 76 characters, so make `two_factor_secret` a
+`VARCHAR(96)`. It differs on every write, so do not index or search it.
 
 ## Email verification and password reset
 
@@ -215,7 +177,7 @@ let reset = password_reset::generate_token();
 assert_eq!(reset.len(), 64);
 ```
 
-32 random bytes, hex encoded, from the thread RNG.
+32 random bytes, hex encoded.
 
 ```rust
 use toxi_auth::security::{email_verification, password_reset};
@@ -258,17 +220,10 @@ CREATE TABLE password_reset_tokens (
 )
 ```
 
-Points worth knowing:
+Good to know:
 
-- Both kinds of token are stored as the SHA-256 of what was mailed out,
-  and looked up by that digest, so the value in the row cannot be
-  replayed. The string `create_token` returns is the only copy. The token
-  is 32 random bytes, so a plain digest is enough: there is nothing to
-  grind and nothing to rainbow-table. The column still holds 64
-  characters.
-- `verify_token` reads the user id with `try_get` and propagates a read
-  failure as an error. It does not default, because a column that cannot
-  be read defaulting to `0` is a valid reset token for whoever user 0 is.
+- Tokens are stored as a SHA-256 hash. The string `create_token` returns
+  is the only copy, so mail it straight away.
 - `verify_token` does not consume the token. Call `consume_token` once the
   password is actually changed, or the token stays usable until it
   expires.

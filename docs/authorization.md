@@ -1,16 +1,13 @@
 # Authorization: roles, permissions and `Granted`
 
-Behind the `database` feature. Everything here reads a `toxi-db`
-`Database`, so the guards take one and the queries are translated for
-whichever backend it is connected to.
+Behind the `database` feature. The guards take a `toxi-db` `Database` and
+work on SQLite, PostgreSQL and MySQL.
 
 ## `require()` or `check()`
 
-Two methods, and the difference is the whole design.
-
-`require()` **enforces**. It returns `Ok(())` when the subject holds what
-was asked for, and `Error::Forbidden` when it does not. Because the refusal
-is the error, `?` propagates it and there is nothing to remember:
+`require()` **enforces**. It returns `Ok(())` when the user holds the role
+or permission, and `Error::Forbidden` (403) when not, so `?` refuses the
+request:
 
 ```rust
 use std::sync::Arc;
@@ -40,33 +37,8 @@ async fn render(req: &ToxiRequest, db: Arc<dyn Database>) -> ToxiResult<&'static
 }
 ```
 
-## Why `Granted` and not `bool`
-
-`check` used to return `ToxiResult<bool>` with `#[must_use]` on it. The
-attribute looks like it covers the case it was added for, and it does not.
-`#[must_use]` on a function marks the returned value, which is the
-`Result`. Writing
-
-```text
-guard.check(&req).await?;
-```
-
-uses that `Result`: `?` consumes it. What `?` yields is a bare `bool`, and
-`bool` is not a must-use type, so dropping it warns about nothing. The line
-reads like a check, compiles clean, and enforces nothing.
-
-`Granted` is a one-field wrapper carrying the attribute itself:
-
-```rust
-# use toxi_auth::Granted;
-# fn main() {}
-// #[must_use = "this only reports whether it is held; use require() to refuse the request"]
-// pub struct Granted(bool);
-```
-
-Because the attribute is on the type rather than on the `Result`, it
-survives the `?` and the same line now warns. Three ways out, in order of
-preference:
+`Granted` is `#[must_use]`, so writing `guard.check(&req).await?;` on its
+own gives a warning: use `require()` to refuse, or take the bool out.
 
 ```rust
 use std::sync::Arc;
@@ -94,20 +66,13 @@ async fn three_ways(req: &ToxiRequest, db: Arc<dyn Database>) -> ToxiResult<()> 
 `Granted` is `Copy`, `Clone`, `Debug`, `PartialEq` and `Eq`, so it compares
 and prints like the bool it wraps.
 
-### Upgrading
-
-This is the one change in 4.0.0 most likely to stop a build. The fixes are
-mechanical:
+### Upgrading from 3.x
 
 | 3.x | 4.0.0 |
 |---|---|
 | `guard.check(&req).await?;` | `guard.require(&req).await?;` |
 | `if guard.check(&req).await? { .. }` | `if guard.check(&req).await?.granted() { .. }` |
 | `let ok: bool = guard.check(&req).await?;` | `let ok: bool = guard.check(&req).await?.into();` |
-
-A line of the first kind that the compiler now warns about is worth reading
-twice before you reach for `.granted()`: it was not enforcing anything, so
-the question is what it was supposed to do.
 
 ## Where the user id comes from
 
@@ -121,7 +86,7 @@ req.extensions().get::<i64>().copied()
 ```
 
 With nothing there, both answer `Error::Unauthorized("User not
-authenticated")`. Two things in this crate put it there:
+authenticated")`. These put it there:
 
 - `AuthMiddleware`, after verifying a JWT, inserts the `Claims` and, when
   `claims.sub` parses as an `i64`, the id as well. A subject that is not
@@ -131,9 +96,9 @@ authenticated")`. Two things in this crate put it there:
 - `SessionMiddleware` inserts the `Session`, the `user_id` as a `String`,
   and the same value as an `i64` when it parses.
 
-A database error inside either guard is reported as
-`Error::InternalServerError("Database error")`, without the underlying
-message, so nothing about the schema reaches the client.
+A database error is reported as
+`Error::InternalServerError("Database error")`, with no detail sent to the
+client.
 
 ## The tables
 
@@ -168,10 +133,7 @@ So the schema this crate expects is:
 Permissions reach a user only through a role. There is no direct
 user-to-permission grant.
 
-The `description` columns are `Option<String>` on the structs and
-everything else is required, which matters because `Role` and `Permission`
-are read with `sqlx::FromRow` by column name: a `SELECT r.*` has to return
-all five columns of `roles`, or the row fails to map.
+The `description` columns may be `NULL`; every other column is required.
 
 ## `AuthorizationService`
 
@@ -199,13 +161,9 @@ async fn grant(db: Arc<dyn Database>) -> toxi_db::Result<()> {
 }
 ```
 
-These return plain `bool`, not `Granted`: there is no request to refuse, so
-there is nothing for the wrapper to protect.
-
-`assign_role` reads before it writes rather than relying on an upsert, so
-it is portable across the three backends and assigning a role twice is not
-an error. It is two statements and not atomic; a unique index on
-`(user_id, role_id)` is what actually keeps the pair unique.
+These return plain `bool`. Assigning a role twice is not an error. Add a
+unique index on `user_roles (user_id, role_id)` to keep pairs unique under
+concurrent writes.
 
 ## `Role::permissions`
 
@@ -222,5 +180,4 @@ async fn perms(db: &impl Database, role: &Role) -> toxi_db::Result<usize> {
 ```
 
 `Permission::matches(resource, action)` compares the two columns, for code
-that models permissions as a pair rather than by name. Nothing in the
-guards uses it: they match on `name`.
+that models permissions as a pair. The guards match on `name`.

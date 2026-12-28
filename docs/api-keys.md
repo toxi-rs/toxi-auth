@@ -20,10 +20,9 @@ CREATE TABLE api_keys (
 )
 ```
 
-`last_used_at` and `expires_at` are nullable; everything else is required,
-because `ApiKey` maps them with `sqlx::FromRow` by name. Timestamps are
-Unix seconds. Put a unique index on `key_hash`: it is what every lookup
-reads.
+`last_used_at` and `expires_at` may be `NULL`; everything else is
+required. Timestamps are Unix seconds. Put a unique index on `key_hash`,
+since every lookup uses it.
 
 ## Issuing one
 
@@ -55,9 +54,8 @@ assert!(key.starts_with("ox_"));
 assert!(key.len() > 40);
 ```
 
-32 bytes from the thread RNG, URL-safe Base64 without padding, behind an
-`ox_` prefix. The prefix is there so a key is recognisable in a support
-ticket or a secret scanner.
+32 random bytes, URL-safe Base64 without padding, with an `ox_` prefix so a
+key is easy to recognise in logs and secret scanners.
 
 ## How it is stored
 
@@ -70,27 +68,11 @@ assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
 assert_eq!(hash, ApiKey::hash_key("ox_example"));
 ```
 
-A SHA-256 of the key, hex encoded. The plaintext is never written to the
-database, so a dump of `api_keys` does not let anyone authenticate.
+A SHA-256 of the key, hex encoded. The plaintext is never stored, so a copy
+of `api_keys` does not let anyone sign in. A fast hash is fine here because
+the key is long and random, not a human password.
 
-SHA-256 and not Argon2, deliberately: the key is 256 bits of randomness
-that this crate generated, not a password a human chose, so there is no
-guessing attack for a slow hash to frustrate, and a key is checked on every
-request where a password is checked once per session.
-
-Verification is a lookup by hash, which an index answers:
-
-```sql
-SELECT * FROM api_keys
-WHERE key_hash = ? AND (expires_at IS NULL OR expires_at > ?)
-```
-
-The comparison happens in the database, over a hash of the secret rather
-than the secret. There is no constant-time comparison here and none is
-needed: what is compared is the digest, and learning a prefix of a SHA-256
-digest does not help you produce a key that hashes to it.
-
-An expired key does not match, because the expiry is part of the `WHERE`.
+Checking a key looks up its hash. An expired key does not match.
 
 ## Using one
 
@@ -106,10 +88,9 @@ async fn authenticate(db: Arc<dyn Database>, req: &mut ToxiRequest) -> ToxiResul
 }
 ```
 
-`authenticate` returns the `user_id` and also inserts it into the request
-extensions as an `i64`, which is what `RequireRole` and
-`RequirePermission` read. So a request authenticated by API key reaches the
-role and permission guards the same way one authenticated by JWT does.
+`authenticate` returns the `user_id` and inserts it into the request
+extensions as an `i64`, so `RequireRole` and `RequirePermission` work the
+same as with a JWT.
 
 Where it looks, in order:
 
@@ -120,17 +101,13 @@ Where it looks, in order:
 Nothing found is `Error::Unauthorized("API key required")`. A key that
 does not match a live row is
 `Error::Unauthorized("Invalid or expired API key")`. A database failure is
-`Error::InternalServerError("Database error")`, with nothing of the
-underlying error in it.
+`Error::InternalServerError("Database error")`.
 
-## The query string is refused
+## Keys in the query string
 
-A key in a URL is written to the web server's access log, to every proxy
-and CDN in front of it, to the browser's history, and into the `Referer`
-header sent to whatever third party the page links to. RFC 6750 section
-2.3 deprecates the practice for bearer tokens, and the same applies here.
-
-So it is off:
+By default a key in the URL is refused, because URLs end up in logs,
+browser history and `Referer` headers. You can opt in for clients that
+cannot set a header:
 
 ```rust
 use std::sync::Arc;
@@ -146,13 +123,8 @@ fn permissive(db: Arc<dyn Database>) -> ApiKeyMiddleware {
 }
 ```
 
-With `allow_query_param()`, an `api_key=` parameter is accepted. The value
-is taken as written, so a key containing characters that needed
-percent-encoding will not match; the keys this crate generates are
-URL-safe Base64 and never need it.
-
-Keys that have travelled in a URL should be treated as disclosed. Rotate
-them when the client that needed this can send a header.
+With `allow_query_param()`, an `api_key=` parameter is accepted. Treat keys
+sent that way as exposed and rotate them when you can.
 
 ## Managing them
 
@@ -168,23 +140,13 @@ async fn manage(db: &impl Database, user_id: i64, key_id: i64) -> toxi_db::Resul
 }
 ```
 
-`revoke` deletes the row and takes the `user_id` as well as the key id, so
-one user cannot revoke another's key by guessing an id. It returns whether
-a row went.
+`revoke` deletes the key only if it belongs to that user, and returns
+whether a row was deleted.
 
-`get_user_keys` returns the records, which hold the hashes. There is no way
-to recover a plaintext key: if it is lost, issue a new one and revoke the
-old.
+A lost key cannot be recovered: issue a new one and revoke the old.
 
 ## `last_used_at`
 
-`verify_key` refreshes `last_used_at`, but at most once every 300 seconds
-per key. Writing it on every request would turn each verification into a
-read plus a write, and the timestamp only needs to be roughly right.
-
-The refresh is fire and forget: its result is discarded, so a failure to
-write the timestamp does not fail the request the key authenticated. The
-returned `ApiKey` has the new value in it either way.
-
-Treat `last_used_at` as accurate to five minutes. It is for spotting keys
-nobody uses any more, not for an audit trail.
+`verify_key` updates `last_used_at` at most once every five minutes per
+key, and a failed update does not fail the request. Use it to spot unused
+keys, not as an audit trail.

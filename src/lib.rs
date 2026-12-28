@@ -1,8 +1,8 @@
 //! # Toxi Auth
 //!
-//! Authentication and authorization: Argon2id password hashing, JWTs,
-//! sessions, API keys, TOTP two-factor, role and permission guards backed
-//! by the database, and OAuth2 on both sides.
+//! Authentication and authorization for Toxi: password hashing, JWTs,
+//! sessions, API keys, TOTP two-factor, role and permission guards, and
+//! OAuth2 as a client or a provider.
 //!
 //! ## Modules
 //!
@@ -19,10 +19,9 @@
 //! | [`api_key`], [`api_key_middleware`] | API keys | `database` |
 //! | [`oauth2`] | OAuth2 client and provider | `oauth2` |
 //!
-//! All three features are on by default here. Through the facade the
-//! names differ: `auth` takes this crate with no default features,
-//! `database` adds the database half, and OAuth2 and the Redis session
-//! store are `auth-oauth2` and `auth-redis`. See `docs/features.md`.
+//! All three features are on by default. Through the `toxi` facade, use
+//! `auth`, plus `database` for the database parts, `auth-oauth2` and
+//! `auth-redis`. See `docs/features.md`.
 //!
 //! ## Quick start
 //!
@@ -43,20 +42,15 @@
 //! # }
 //! ```
 //!
-//! Keep the [`JwtManager`]: it derives the keys and the validation policy
-//! once. The free [`create_token`] and [`verify_token`] build a whole
-//! manager per call.
+//! Build one [`JwtManager`] and share it. [`create_token`] and
+//! [`verify_token`] are shortcuts for scripts and tests.
 //!
-//! Take the secret from the environment, not a literal. `toxi-config`
-//! reads `toxi.toml`, `.env` and the OS environment into one `Config`, and
-//! a value in the file can name a variable rather than hold one, as
-//! `$NAME`, `${NAME}` or `${NAME:-default}`, so the shape of the
-//! configuration stays in the repository and the secret stays on the host.
+//! Take the secret from the environment, not a literal. In `toxi.toml` a
+//! value can name a variable, as `$NAME`, `${NAME}` or `${NAME:-default}`.
 //!
 //! ## Guarding a route
 //!
-//! Call `require()`, which refuses the request, rather than `check()`,
-//! which hands you the answer:
+//! `require()` refuses the request with a 403 when the user lacks the role:
 //!
 //! ```rust
 //! use std::sync::Arc;
@@ -70,8 +64,7 @@
 //! }
 //! ```
 //!
-//! `check()` returns [`Granted`] rather than a bool, so the answer cannot
-//! be dropped by a `?`. See [`authorization`].
+//! To branch instead, `check()` returns [`Granted`]. See [`authorization`].
 //!
 //! ## Further reading
 //!
