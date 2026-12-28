@@ -122,9 +122,17 @@ guards read the `i64`, so a token whose subject is a UUID string
 authenticates but leaves those guards answering
 `Error::Unauthorized`.
 
-On failure it returns `Error::Unauthorized`, with
-`"Missing authorization header"` when there is no `Authorization: Bearer`
-header and `"Invalid token"` when the token does not verify.
+On failure it answers with the 401 response `Error::Unauthorized` turns
+into, plus `WWW-Authenticate: Bearer`, with `"Missing authorization
+header"` when there is no `Authorization: Bearer` header and `"Invalid
+token"` when the token does not verify. It is a response, not an `Err`, so
+layers above it (a request id, security headers, CORS) treat it like any
+other response.
+
+A CORS preflight (`OPTIONS` with `Origin` and
+`Access-Control-Request-Method`) goes through without a token, because
+browsers never send credentials on one. A plain `OPTIONS` still needs a
+token.
 
 ## Claims in a handler
 

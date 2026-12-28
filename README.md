@@ -46,9 +46,10 @@ Build one `JwtManager` and share it (for example in an `Arc`).
 
 ## Protect routes with a JWT
 
-`AuthLayer` (a tower layer) checks the `Authorization: Bearer` header and returns 401 when
-it is missing or invalid. On success the `Claims` are in the request
-extensions.
+`AuthLayer` (a tower layer) checks the `Authorization: Bearer` header and answers 401,
+with `WWW-Authenticate: Bearer`, when it is missing or invalid. On success
+the `Claims` are in the request extensions. CORS preflights pass through
+without a token.
 
 ```rust
 use toxi_auth::middleware::AuthLayer;

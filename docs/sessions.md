@@ -179,7 +179,9 @@ The `i64` is what the role and permission guards read, so a `user_id` that
 is a UUID string will not reach them.
 
 The middleware refreshes the cookie when the request carried a live
-session. It does not create sessions: create one at sign-in and set the
+session, on error responses too: an error from below is turned into the
+response the server would send (a 5xx is logged with its cause) and gets
+the cookie. It does not create sessions: create one at sign-in and set the
 cookie in that response.
 
 ## Writing your own store

@@ -40,6 +40,11 @@ where
     }
 
     fn call(&mut self, req: ToxiRequest) -> Self::Future {
+        // a browser sends a preflight with no credentials, ever
+        if is_preflight(&req) {
+            return Box::pin(self.inner.call(req));
+        }
+
         // Extract Authorization header before moving req
         let token = req
             .headers()
@@ -66,17 +71,28 @@ where
                         // Token is valid, proceed with request
                         inner.call(req).await
                     }
-                    Err(_) => {
-                        // Invalid token
-                        Err(CoreError::Unauthorized("Invalid token".to_string()))
-                    }
+                    Err(_) => Ok(unauthorized("Invalid token")),
                 }
             } else {
-                // No token provided
-                Err(CoreError::Unauthorized("Missing authorization header".to_string()))
+                Ok(unauthorized("Missing authorization header"))
             }
         })
     }
+}
+
+/// `OPTIONS` with `Origin` and `Access-Control-Request-Method`.
+fn is_preflight(req: &ToxiRequest) -> bool {
+    req.method() == toxi_core::Method::OPTIONS
+        && req.headers().contains_key("origin")
+        && req.headers().contains_key("access-control-request-method")
+}
+
+/// The 401 `Error::Unauthorized` becomes, plus the challenge RFC 6750 asks for.
+fn unauthorized(message: &str) -> ToxiResponse {
+    let mut res = ToxiResponse::from(CoreError::Unauthorized(message.to_string()));
+    res.headers_mut()
+        .insert("www-authenticate", toxi_core::HeaderValue::from_static("Bearer"));
+    res
 }
 
 /// Layer for Auth middleware

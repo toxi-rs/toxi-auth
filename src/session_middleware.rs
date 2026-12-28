@@ -93,7 +93,11 @@ where
                 }
             }
 
-            let mut response = inner.call(req).await?;
+            // an error still gets the refreshed cookie
+            let mut response = match inner.call(req).await {
+                Ok(response) => response,
+                Err(error) => into_response(error),
+            };
 
             // If session was renewed or created, set cookie
             if let Some(sess) = session {
@@ -115,6 +119,22 @@ where
             Ok(response)
         })
     }
+}
+
+/// The response the server would send for `error`. The server then sees a
+/// response, not an error, so a 5xx is logged here instead.
+fn into_response(error: CoreError) -> ToxiResponse {
+    if error.is_server_error() {
+        let mut chain = String::new();
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            chain.push_str("\n  caused by: ");
+            chain.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        log::error!("{} {error}{chain}", error.status_code().as_u16());
+    }
+    ToxiResponse::from(error)
 }
 
 /// Layer for session middleware
