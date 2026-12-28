@@ -184,19 +184,19 @@ fn manager(config: &Config) -> Result<JwtManager, String> {
 | `oauth2` | on | OAuth2 client and provider |
 
 With `default-features = false` you get JWT, in-memory sessions, password
-hashing and TOTP codes. See [docs/features.md](docs/features.md).
+hashing and TOTP codes. See [docs/features.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/features.md).
 
 ## Docs
 
 | Page | Covers |
 | --- | --- |
-| [docs/jwt.md](docs/jwt.md) | issuing and checking tokens, the middleware |
-| [docs/authorization.md](docs/authorization.md) | role and permission guards, the tables they read |
-| [docs/sessions.md](docs/sessions.md) | sessions, Redis, the cookie layer, custom stores |
-| [docs/api-keys.md](docs/api-keys.md) | issuing, checking and revoking keys |
-| [docs/oauth2.md](docs/oauth2.md) | sign in with Google or GitHub, or be the provider |
-| [docs/passwords-and-2fa.md](docs/passwords-and-2fa.md) | password hashing, TOTP, email verification, password reset |
-| [docs/features.md](docs/features.md) | what each feature compiles |
+| [docs/jwt.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/jwt.md) | issuing and checking tokens, the middleware |
+| [docs/authorization.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/authorization.md) | role and permission guards, the tables they read |
+| [docs/sessions.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/sessions.md) | sessions, Redis, the cookie layer, custom stores |
+| [docs/api-keys.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/api-keys.md) | issuing, checking and revoking keys |
+| [docs/oauth2.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/oauth2.md) | sign in with Google or GitHub, or be the provider |
+| [docs/passwords-and-2fa.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/passwords-and-2fa.md) | password hashing, TOTP, email verification, password reset |
+| [docs/features.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/features.md) | what each feature compiles |
 
 [Docs](https://rust-toxi.dev/docs/toxi-auth) ·
 [Repo](https://github.com/toxi-rs/toxi-auth) ·
