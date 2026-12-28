@@ -12,8 +12,10 @@ which remains the full documentation hub.
 - **Breaking:** sessions are stored under a hash of their id, so 3.x sessions are not found. `RedisSessionStore::with_legacy_lookup` moves them over as users return.
 - **Breaking:** API keys in the query string are refused unless `allow_query_param()` is set.
 - **Breaking:** `RedisSessionStore` and `SessionManager::new_redis` need the `redis` feature, and the `oauth2` module needs `oauth2`. Through the facade these are `auth-redis` and `auth-oauth2`.
-- **Breaking:** TOTP secrets are stored encrypted. `two_factor::enable` and `two_factor::get_secret` take a `&TotpCipher`, and `users.two_factor_secret` needs `VARCHAR(96)`.
+- **Breaking:** TOTP secrets are stored encrypted. `two_factor::enable` and `two_factor::get_secret` take a `&TotpCipher`, and `users.two_factor_secret` needs `VARCHAR(96)`. Secrets stored in plain text do not decrypt, so those users enrol again.
+- **Breaking:** `two_factor::generate_provisioning_uri` returns `Result<String>`. Add `?`; a secret that `generate_secret` did not issue is an error instead of a URI no app can use.
 - The direct `sqlx` dependency only uses `derive`, and `chrono` comes with the `database` feature.
+- The minimum supported Rust version is now 1.89.
 
 ### Added
 
@@ -22,6 +24,7 @@ which remains the full documentation hub.
 - `TotpCipher` for encrypting TOTP secrets.
 - `verify_password_or_dummy`, for sign-in that takes the same time whether or not the account exists.
 - `require()` on the role and permission guards.
+- `OAuth2Client::get_resource`, to call another provider endpoint (such as GitHub's `/user/emails`) with the access token.
 - Docs pages for features, JWT, authorization, sessions, API keys, OAuth2, and passwords and 2FA.
 
 ### Fixed
@@ -30,6 +33,7 @@ which remains the full documentation hub.
 - The OAuth2 client works with GitHub: token requests ask for JSON, and userinfo requests send a `User-Agent`. Errors from the provider report the status.
 - Sessions expire, and expired sessions are removed on read.
 - The crate builds on its own, without toxi-db in the graph.
+- Roles, permissions, API keys and the authorization guards were compiled out of 3.x because the `database` feature they depend on was never declared. They are compiled in now.
 
 ### Security
 
