@@ -28,21 +28,23 @@ impl<S> AuthMiddleware<S> {
 
 impl<S> Service<ToxiRequest> for AuthMiddleware<S>
 where
-    S: Service<ToxiRequest, Response = ToxiResponse, Error = CoreError> + Clone + Send + 'static,
+    S: Service<ToxiRequest> + Clone + Send + 'static,
     S::Future: Send + 'static,
+    S::Response: toxi_core::service::IntoServiceResponse,
+    S::Error: Into<toxi_core::service::BoxError> + 'static,
 {
-    type Response = S::Response;
-    type Error = S::Error;
+    type Response = toxi_core::service::HttpResponse;
+    type Error = CoreError;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.inner.poll_ready(cx)
+        self.inner.poll_ready(cx).map_err(toxi_core::service::into_error)
     }
 
     fn call(&mut self, req: ToxiRequest) -> Self::Future {
         // a browser sends a preflight with no credentials, ever
         if is_preflight(&req) {
-            return Box::pin(self.inner.call(req));
+            return Box::pin(crate::middleware::outgoing(toxi_core::service::normalize(self.inner.call(req))));
         }
 
         // Extract Authorization header before moving req
@@ -56,7 +58,7 @@ where
         let manager = self.manager.clone();
         let mut inner = self.inner.clone();
 
-        Box::pin(async move {
+        Box::pin(crate::middleware::outgoing(async move {
             // Verify token
             if let Some(token_str) = token {
                 match manager.verify(&token_str) {
@@ -69,14 +71,14 @@ where
                             req.extensions_mut().insert(user_id);
                         }
                         // Token is valid, proceed with request
-                        inner.call(req).await
+                        toxi_core::service::normalize(inner.call(req)).await
                     }
                     Err(_) => Ok(unauthorized("Invalid token")),
                 }
             } else {
                 Ok(unauthorized("Missing authorization header"))
             }
-        })
+        }))
     }
 }
 
@@ -88,6 +90,15 @@ fn is_preflight(req: &ToxiRequest) -> bool {
 }
 
 /// The 401 `Error::Unauthorized` becomes, plus the challenge RFC 6750 asks for.
+/// The layers here answer `http::Response<Body>`, so tower-http can sit
+/// outside them.
+pub(crate) async fn outgoing<F>(work: F) -> Result<toxi_core::service::HttpResponse, CoreError>
+where
+    F: Future<Output = Result<ToxiResponse, CoreError>>,
+{
+    work.await.map(ToxiResponse::into_inner)
+}
+
 fn unauthorized(message: &str) -> ToxiResponse {
     let mut res = ToxiResponse::from(CoreError::Unauthorized(message.to_string()));
     res.headers_mut()

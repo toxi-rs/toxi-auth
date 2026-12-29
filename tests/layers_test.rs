@@ -34,7 +34,7 @@ impl Service<ToxiRequest> for Inner {
     }
 }
 
-fn auth() -> impl Service<ToxiRequest, Response = ToxiResponse, Error = Error> {
+fn auth() -> impl Service<ToxiRequest, Response = toxi_core::service::HttpResponse, Error = Error> {
     AuthLayer::new("a-test-secret-that-is-long-enough".to_string()).layer(Inner(None))
 }
 

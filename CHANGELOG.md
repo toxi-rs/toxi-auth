@@ -8,6 +8,7 @@ which remains the full documentation hub.
 
 ### Changed
 
+- `AuthLayer` and `SessionLayer` answer `http::Response<Body>` and take any inner service whose response is a `Response` or an `http::Response<B>`, so they stack with tower-http layers around a `Router` in one `ServiceBuilder`.
 - **Breaking:** `RequireRole::new`, `RequirePermission::new` and `ApiKeyMiddleware::new` take any `RoleStore` or `ApiKeyStore` instead of `Arc<dyn Database>`. `Arc<dyn Database>`, `DbPool` and `Arc<DbPool>` still work as before. A type of your own that implemented `Database` needs `RoleStore` or `ApiKeyStore` as well.
 - **Breaking:** `RequireRole::check` and `RequirePermission::check` return `Granted` instead of `bool`. Use `.granted()` for the bool, or `require()` to refuse the request with a 403.
 - **Breaking:** sessions are stored under a hash of their id, so 3.x sessions are not found. `RedisSessionStore::with_legacy_lookup` moves them over as users return.
