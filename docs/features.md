@@ -4,7 +4,7 @@ Three features, all on by default when you depend on `toxi-auth` directly.
 
 | Feature | Compiles |
 |---|---|
-| `database` | `authorization`, `api_key`, `api_key_middleware`, the token stores in `security`, and `Role::permissions` / `Role::has_permission` |
+| `database` | the toxi-db side: `RoleStore` and `ApiKeyStore` for toxi-db, `AuthorizationService`, the `ApiKey` helpers that write rows, the token stores in `security`, and `Role::permissions` / `Role::has_permission` |
 | `redis` | `RedisSessionStore` and `SessionManager::new_redis` |
 | `oauth2` | the whole `oauth2` module, client and provider |
 
@@ -33,12 +33,19 @@ storage:
   `generate_provisioning_uri`, `TotpGuard` and `CodeCheck`, along with
   `TotpCipher`, which seals a secret for storage.
 - Token generation: `email_verification::generate_token` and
-  `password_reset::generate_token`.
+  `password_reset::generate_token`, and `security::token_digest` for the
+  column.
+- The guards and API keys: `RequireRole`, `RequirePermission`, `Granted`,
+  `ApiKey`, `ApiKeyMiddleware`, `ApiKey::verify_with`, over any
+  `RoleStore` or `ApiKeyStore` you implement for your own data layer.
+  See `authorization.md` and `api-keys.md`.
 
 What goes with it:
 
-- `RequireRole`, `RequirePermission`, `Granted`, `AuthorizationService`.
-- `ApiKey` and `ApiKeyMiddleware`.
+- The toxi-db implementations of `RoleStore` and `ApiKeyStore`, and
+  `AuthorizationService`.
+- `ApiKey::create_for_user`, `verify_key`, `revoke` and `get_user_keys`,
+  and the `sqlx::FromRow` derive on `ApiKey`.
 - `Role::permissions` and `Role::has_permission`, which read the join
   tables. The structs themselves stay; only the two database methods go,
   along with the `sqlx::FromRow` derive on them.

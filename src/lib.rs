@@ -15,8 +15,9 @@
 //! | [`session`] | sessions and their stores | always; Redis store behind `redis` |
 //! | [`session_middleware`] | the session cookie layer | always |
 //! | [`security`] | email verification, password reset, TOTP, [`TotpCipher`] | always; the stores behind `database` |
-//! | [`authorization`] | `RequireRole`, `RequirePermission`, [`Granted`] | `database` |
-//! | [`api_key`], [`api_key_middleware`] | API keys | `database` |
+//! | [`store`] | [`RoleStore`], [`ApiKeyStore`]: what the guards read from | always; toxi-db impls behind `database` |
+//! | [`authorization`] | `RequireRole`, `RequirePermission`, [`Granted`] | always; `AuthorizationService` behind `database` |
+//! | [`api_key`], [`api_key_middleware`] | API keys | always; the toxi-db helpers behind `database` |
 //! | [`oauth2`] | OAuth2 client and provider | `oauth2` |
 //!
 //! All three features are on by default. Through the `toxi` facade, use
@@ -109,26 +110,25 @@ pub mod oauth2;
 #[cfg(feature = "oauth2")]
 pub use oauth2::{OAuth2Client, OAuth2Config, ProviderConfig, OAuth2Provider};
 
-// These read roles, permissions and keys out of a database, so they are
-// behind `database`. JWT, sessions, OAuth2 and password hashing are not.
-/// Authorization middleware and service for role/permission checks.
-#[cfg(feature = "database")]
+/// The storage traits the guards and the API key middleware read through.
+pub mod store;
+pub use store::{ApiKeyStore, RoleStore, StoreError, StoreResult};
+
+/// Role and permission guards.
 pub mod authorization;
-/// Re-exports from the `authorization` module.
+pub use authorization::{RequireRole, RequirePermission, Granted};
 #[cfg(feature = "database")]
-pub use authorization::{RequireRole, RequirePermission, AuthorizationService, Granted};
+mod authorization_service;
+#[cfg(feature = "database")]
+pub use authorization::AuthorizationService;
 
 /// API key generation, hashing, and verification.
-#[cfg(feature = "database")]
 pub mod api_key;
 /// Middleware to authenticate requests via API keys.
-#[cfg(feature = "database")]
 pub mod api_key_middleware;
 /// Re-export of the `ApiKey` type.
-#[cfg(feature = "database")]
 pub use api_key::ApiKey;
 /// Re-export of the `ApiKeyMiddleware` type.
-#[cfg(feature = "database")]
 pub use api_key_middleware::ApiKeyMiddleware;
 
 /// Security utilities: email verification, password reset, and 2FA.

@@ -1,20 +1,21 @@
 use toxi_core::{ToxiRequest, Result as ToxiResult, Error};
-use toxi_db::Database;
 use std::sync::Arc;
 use crate::api_key::ApiKey;
+use crate::store::ApiKeyStore;
 
 /// Middleware to authenticate requests using API keys
 pub struct ApiKeyMiddleware {
-    db: Arc<dyn Database>,
+    store: Arc<dyn ApiKeyStore>,
     allow_query_param: bool,
 }
 
 impl ApiKeyMiddleware {
-    /// Create a new `ApiKeyMiddleware` backed by the given database.
+    /// Create a new `ApiKeyMiddleware` over any [`ApiKeyStore`]: a toxi-db
+    /// `Arc<dyn Database>` or `DbPool`, or your own type over another ORM.
     ///
     /// Keys are read from the `Authorization: Bearer` or `X-API-Key` header.
-    pub fn new(db: Arc<dyn Database>) -> Self {
-        Self { db, allow_query_param: false }
+    pub fn new(store: impl ApiKeyStore + 'static) -> Self {
+        Self { store: Arc::new(store), allow_query_param: false }
     }
 
     /// Also accept the key as an `api_key` query parameter.
@@ -33,8 +34,11 @@ impl ApiKeyMiddleware {
         let key = self.extract_key(req)?;
         
         // Verify the key
-        let api_key = ApiKey::verify_key(&*self.db, &key).await
-            .map_err(|_| Error::InternalServerError("Database error".to_string()))?
+        let api_key = ApiKey::verify_with(&*self.store, &key).await
+            .map_err(|e| {
+                log::error!("api key store: {e}");
+                Error::InternalServerError("Database error".to_string())
+            })?
             .ok_or_else(|| Error::Unauthorized("Invalid or expired API key".to_string()))?;
         
         // Store user_id in request extensions

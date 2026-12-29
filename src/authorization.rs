@@ -1,8 +1,11 @@
-use toxi_core::{ToxiRequest, Result as ToxiResult, Error};
-use toxi_db::Database;
-use toxi_db::sqlx::Row;
 use std::sync::Arc;
-use crate::rbac::{Role, Permission};
+
+use toxi_core::{Error, Result as ToxiResult, ToxiRequest};
+
+use crate::store::RoleStore;
+
+#[cfg(feature = "database")]
+pub use crate::authorization_service::AuthorizationService;
 
 /// A guard's answer: whether the subject holds what was asked for.
 ///
@@ -18,13 +21,11 @@ use crate::rbac::{Role, Permission};
 /// type instead, where it survives the `?`.
 ///
 /// ```rust
-/// use std::sync::Arc;
-/// use toxi_auth::{Granted, RequireRole};
+/// use toxi_auth::{Granted, RequireRole, RoleStore};
 /// use toxi_core::{Result as ToxiResult, ToxiRequest};
-/// use toxi_db::Database;
 ///
-/// # async fn example(req: &ToxiRequest, db: Arc<dyn Database>) -> ToxiResult<()> {
-/// let guard = RequireRole::new("admin", db);
+/// # async fn example(req: &ToxiRequest, roles: impl RoleStore + 'static) -> ToxiResult<()> {
+/// let guard = RequireRole::new("admin", roles);
 ///
 /// // Refusing the request: this is the whole check.
 /// guard.require(req).await?;
@@ -61,15 +62,18 @@ impl From<Granted> for bool {
 /// Middleware to require a specific role
 pub struct RequireRole {
     role_name: String,
-    db: Arc<dyn Database>,
+    store: Arc<dyn RoleStore>,
 }
 
 impl RequireRole {
     /// Create a role guard that checks the named role.
-    pub fn new(role_name: impl Into<String>, db: Arc<dyn Database>) -> Self {
+    ///
+    /// `store` is any [`RoleStore`]: a toxi-db `Arc<dyn Database>` or
+    /// `DbPool`, or your own type over another ORM.
+    pub fn new(role_name: impl Into<String>, store: impl RoleStore + 'static) -> Self {
         Self {
             role_name: role_name.into(),
-            db,
+            store: Arc::new(store),
         }
     }
     
@@ -85,20 +89,9 @@ impl RequireRole {
             .get::<i64>()
             .ok_or_else(|| Error::Unauthorized("User not authenticated".to_string()))?;
 
-        // Check if user has the required role
-        let query = toxi_db::query(
-            "SELECT 1 FROM roles r
-             INNER JOIN user_roles ur ON r.id = ur.role_id
-             WHERE ur.user_id = ? AND r.name = ?
-             LIMIT 1"
-        )
-            .bind(*user_id)
-            .bind(&self.role_name);
-
-        let row = self.db.fetch_one_sql(query).await
-            .map_err(|_| Error::InternalServerError("Database error".to_string()))?;
-
-        Ok(Granted(row.is_some()))
+        let held = self.store.has_role(*user_id, &self.role_name).await
+            .map_err(store_failed)?;
+        Ok(Granted(held))
     }
 
     /// Refuse the request unless the user holds the role.
@@ -121,15 +114,17 @@ impl RequireRole {
 /// Middleware to require a specific permission
 pub struct RequirePermission {
     permission_name: String,
-    db: Arc<dyn Database>,
+    store: Arc<dyn RoleStore>,
 }
 
 impl RequirePermission {
     /// Create a permission guard that checks the named permission.
-    pub fn new(permission_name: impl Into<String>, db: Arc<dyn Database>) -> Self {
+    ///
+    /// `store` is any [`RoleStore`], as for [`RequireRole::new`].
+    pub fn new(permission_name: impl Into<String>, store: impl RoleStore + 'static) -> Self {
         Self {
             permission_name: permission_name.into(),
-            db,
+            store: Arc::new(store),
         }
     }
 
@@ -143,21 +138,9 @@ impl RequirePermission {
             .get::<i64>()
             .ok_or_else(|| Error::Unauthorized("User not authenticated".to_string()))?;
         
-        // Check if user has the required permission through any of their roles
-        let query = toxi_db::query(
-            "SELECT 1 FROM permissions p
-             INNER JOIN role_permissions rp ON p.id = rp.permission_id
-             INNER JOIN user_roles ur ON rp.role_id = ur.role_id
-             WHERE ur.user_id = ? AND p.name = ?
-             LIMIT 1"
-        )
-            .bind(*user_id)
-            .bind(&self.permission_name);
-
-        let row = self.db.fetch_one_sql(query).await
-            .map_err(|_| Error::InternalServerError("Database error".to_string()))?;
-
-        Ok(Granted(row.is_some()))
+        let held = self.store.has_permission(*user_id, &self.permission_name).await
+            .map_err(store_failed)?;
+        Ok(Granted(held))
     }
 
     /// Refuse the request unless the user holds the permission.
@@ -177,121 +160,9 @@ impl RequirePermission {
 
 }
 
-/// Utility functions for authorization checks
-pub struct AuthorizationService {
-    db: Arc<dyn Database>,
-}
 
-impl AuthorizationService {
-    /// Create a new authorization service backed by the given database.
-    pub fn new(db: Arc<dyn Database>) -> Self {
-        Self { db }
-    }
-    
-    /// Check if user has a specific role
-    pub async fn user_has_role(&self, user_id: i64, role_name: &str) -> toxi_db::Result<bool> {
-        let query = toxi_db::query(
-            "SELECT COUNT(*) as count FROM user_roles ur
-             INNER JOIN roles r ON ur.role_id = r.id
-             WHERE ur.user_id = ? AND r.name = ?"
-        )
-            .bind(user_id)
-            .bind(role_name);
-
-        let row = self.db.fetch_one_sql(query).await?;
-        Ok(row
-            .and_then(|r| r.try_get::<i64, _>("count").ok())
-            .unwrap_or(0) > 0)
-    }
-    
-    /// Check if user has a specific permission
-    pub async fn user_can(&self, user_id: i64, permission_name: &str) -> toxi_db::Result<bool> {
-        let query = toxi_db::query(
-            "SELECT COUNT(*) as count FROM permissions p
-             INNER JOIN role_permissions rp ON p.id = rp.permission_id
-             INNER JOIN user_roles ur ON rp.role_id = ur.role_id
-             WHERE ur.user_id = ? AND p.name = ?"
-        )
-            .bind(user_id)
-            .bind(permission_name);
-
-        let row = self.db.fetch_one_sql(query).await?;
-        Ok(row
-            .and_then(|r| r.try_get::<i64, _>("count").ok())
-            .unwrap_or(0) > 0)
-    }
-    
-    /// Get all roles for a user
-    pub async fn user_roles(&self, user_id: i64) -> toxi_db::Result<Vec<Role>> {
-        use toxi_db::sqlx::FromRow;
-        
-        let query = toxi_db::query(
-            "SELECT r.* FROM roles r
-             INNER JOIN user_roles ur ON r.id = ur.role_id
-             WHERE ur.user_id = ?"
-        )
-            .bind(user_id);
-
-        let rows = self.db.fetch_all_sql(query).await?;
-        let mut roles = Vec::new();
-        
-        for row in rows {
-            roles.push(Role::from_row(&row)?);
-        }
-        
-        Ok(roles)
-    }
-    
-    /// Get all permissions for a user (through their roles)
-    pub async fn user_permissions(&self, user_id: i64) -> toxi_db::Result<Vec<Permission>> {
-        use toxi_db::sqlx::FromRow;
-        
-        let query = toxi_db::query(
-            "SELECT DISTINCT p.* FROM permissions p
-             INNER JOIN role_permissions rp ON p.id = rp.permission_id
-             INNER JOIN user_roles ur ON rp.role_id = ur.role_id
-             WHERE ur.user_id = ?"
-        )
-            .bind(user_id);
-
-        let rows = self.db.fetch_all_sql(query).await?;
-        let mut permissions = Vec::new();
-        
-        for row in rows {
-            permissions.push(Permission::from_row(&row)?);
-        }
-        
-        Ok(permissions)
-    }
-    
-    /// Assign role to user
-    pub async fn assign_role(&self, user_id: i64, role_id: i64) -> toxi_db::Result<()> {
-        // Use SELECT before INSERT for backend portability.
-        let exists_query = toxi_db::query(
-            "SELECT 1 FROM user_roles WHERE user_id = ? AND role_id = ? LIMIT 1"
-        )
-            .bind(user_id)
-            .bind(role_id);
-
-        if self.db.fetch_one_sql(exists_query).await?.is_none() {
-            let insert_query = toxi_db::query(
-                "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)"
-            )
-                .bind(user_id)
-                .bind(role_id);
-            self.db.execute_sql(insert_query).await?;
-        }
-        Ok(())
-    }
-    
-    /// Remove role from user
-    pub async fn remove_role(&self, user_id: i64, role_id: i64) -> toxi_db::Result<()> {
-        let query = toxi_db::query(
-            "DELETE FROM user_roles WHERE user_id = ? AND role_id = ?"
-        )
-            .bind(user_id)
-            .bind(role_id);
-        self.db.execute_sql(query).await?;
-        Ok(())
-    }
+// The cause is logged, never sent to the client.
+fn store_failed(e: crate::store::StoreError) -> Error {
+    log::error!("role store: {e}");
+    Error::InternalServerError("Database error".to_string())
 }

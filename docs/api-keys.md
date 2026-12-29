@@ -1,6 +1,9 @@
 # API keys
 
-Behind the `database` feature.
+`ApiKey` and `ApiKeyMiddleware` work over any `ApiKeyStore`. With the
+`database` feature, a `toxi-db` `Database` is one, and the helpers that
+issue and revoke keys write to it. On another data layer, see
+[Your own store](#your-own-store).
 
 For machines: a long random string a client sends on every request, stored
 as a hash, with an optional expiry and a record of when it was last used.
@@ -150,3 +153,47 @@ A lost key cannot be recovered: issue a new one and revoke the old.
 `verify_key` updates `last_used_at` at most once every five minutes per
 key, and a failed update does not fail the request. Use it to spot unused
 keys, not as an audit trail.
+
+## Your own store
+
+`ApiKeyStore` has one required method: find a live key by its hash.
+`touch_key` is optional and stamps `last_used_at`.
+
+```rust
+use sqlx::SqlitePool;
+use toxi_auth::{ApiKey, ApiKeyMiddleware, ApiKeyStore, StoreResult};
+
+struct Keys(SqlitePool);
+
+#[async_trait::async_trait]
+impl ApiKeyStore for Keys {
+    async fn find_key(&self, key_hash: &str, now: i64) -> StoreResult<Option<ApiKey>> {
+        let row: Option<(i64, i64, String)> = sqlx::query_as(
+            "select id, user_id, name from api_keys \
+             where key_hash = ? and (expires_at is null or expires_at > ?)",
+        )
+        .bind(key_hash)
+        .bind(now)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(row.map(|(id, user_id, name)| ApiKey {
+            id,
+            user_id,
+            key_hash: key_hash.to_string(),
+            name,
+            last_used_at: None,
+            expires_at: None,
+            created_at: 0,
+            updated_at: 0,
+        }))
+    }
+}
+
+fn middleware(pool: SqlitePool) -> ApiKeyMiddleware {
+    ApiKeyMiddleware::new(Keys(pool))
+}
+```
+
+To issue a key, store `ApiKey::hash_key(&key)` for `ApiKey::generate_key()`
+with your own insert, and hand the plaintext to the client once.
+`ApiKey::verify_with(&store, key)` checks a key without the middleware.

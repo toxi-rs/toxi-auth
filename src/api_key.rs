@@ -1,10 +1,17 @@
-use toxi_db::sqlx::{self, FromRow};
 use sha2::{Sha256, Digest};
 use rand::Rng;
 use base64::Engine;
 
-/// An API key record stored in the database.
-#[derive(FromRow, Clone, Debug)]
+use crate::store::{unix_now, ApiKeyStore, StoreResult};
+#[cfg(feature = "database")]
+use toxi_db::sqlx::{self, FromRow};
+
+/// An API key record.
+///
+/// With `database` it reads straight out of an `api_keys` row. Over
+/// another ORM, build it from your own row in an [`ApiKeyStore`].
+#[cfg_attr(feature = "database", derive(FromRow))]
+#[derive(Clone, Debug)]
 pub struct ApiKey {
     pub id: i64,
     pub user_id: i64,
@@ -32,7 +39,33 @@ impl ApiKey {
         hasher.update(key.as_bytes());
         format!("{:x}", hasher.finalize())
     }
-    
+
+    /// Look `key` up in any [`ApiKeyStore`] and return it when valid.
+    ///
+    /// Hashes the key, asks the store, and stamps `last_used_at` when it
+    /// is more than five minutes old.
+    pub async fn verify_with<S: ApiKeyStore + ?Sized>(
+        store: &S,
+        key: &str,
+    ) -> StoreResult<Option<ApiKey>> {
+        let now = unix_now();
+        let Some(mut api_key) = store.find_key(&Self::hash_key(key), now).await? else {
+            return Ok(None);
+        };
+        // Coarse on purpose: a write on every request is not worth it.
+        let stale = api_key.last_used_at.map(|t| now - t > 300).unwrap_or(true);
+        if stale {
+            if let Err(e) = store.touch_key(api_key.id, now).await {
+                log::warn!("api key {}: could not stamp last_used_at: {e}", api_key.id);
+            }
+            api_key.last_used_at = Some(now);
+        }
+        Ok(Some(api_key))
+    }
+}
+
+#[cfg(feature = "database")]
+impl ApiKey {
     /// Create a new API key for a user
     pub async fn create_for_user<D: toxi_db::Database>(
         db: &D,

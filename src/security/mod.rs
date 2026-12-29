@@ -8,8 +8,19 @@ pub use cipher::TotpCipher;
 /// The token itself is 32 random bytes, so a plain SHA-256 is enough:
 /// there is no password to grind and nothing to rainbow-table. This is the
 /// same digest the session store and the API key store write.
-#[cfg(feature = "database")]
-fn store_token(token: &str) -> String {
+///
+/// The `database` helpers below store this. Over another ORM, store it
+/// yourself and look tokens up by it:
+///
+/// ```rust
+/// use toxi_auth::security::{password_reset, token_digest};
+///
+/// let token = password_reset::generate_token(); // mail this
+/// let column = token_digest(&token);            // store this
+/// assert_eq!(column, token_digest(&token));
+/// assert_ne!(column, token);
+/// ```
+pub fn token_digest(token: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(token.as_bytes());
@@ -43,7 +54,7 @@ pub mod email_verification {
         let query = toxi_db::query(
             "UPDATE users SET verification_token = ? WHERE id = ?"
         )
-            .bind(super::store_token(&token))
+            .bind(super::token_digest(&token))
             .bind(user_id);
         db.execute_sql(query).await?;
 
@@ -62,7 +73,7 @@ pub mod email_verification {
             "UPDATE users SET email_verified = 1, verification_token = NULL
              WHERE verification_token = ?"
         )
-            .bind(super::store_token(token));
+            .bind(super::token_digest(token));
         let rows = db.execute_sql(query).await?;
         Ok(rows > 0)
     }
@@ -119,7 +130,7 @@ pub mod password_reset {
              VALUES (?, ?, ?, ?)"
         )
             .bind(user_id)
-            .bind(super::store_token(&token))
+            .bind(super::token_digest(&token))
             .bind(expires_at)
             .bind(now);
         db.execute_sql(query).await?;
@@ -141,7 +152,7 @@ pub mod password_reset {
             "SELECT user_id FROM password_reset_tokens
              WHERE token = ? AND expires_at > ?"
         )
-            .bind(super::store_token(token))
+            .bind(super::token_digest(token))
             .bind(now);
 
         let row = db.fetch_one_sql(query).await?;
@@ -166,7 +177,7 @@ pub mod password_reset {
         let query = toxi_db::query(
             "DELETE FROM password_reset_tokens WHERE token = ?"
         )
-            .bind(super::store_token(token));
+            .bind(super::token_digest(token));
         db.execute_sql(query).await?;
         Ok(())
     }

@@ -56,6 +56,9 @@ urlencoding = "2.1"
 sqlx = { version = "0.8.6", default-features = false, features = ["derive"], optional = true }
 
 [dev-dependencies]
+# The "your own store" examples in the docs implement the traits over a
+# plain sqlx pool, the way a reader without toxi-db would.
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
 # The configuration examples in the docs read secrets through Config, and
 # the docs are compiled, so the crate has to be here to compile them.
 toxi-config = { version = "4" }

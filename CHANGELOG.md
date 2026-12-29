@@ -8,6 +8,7 @@ which remains the full documentation hub.
 
 ### Changed
 
+- **Breaking:** `RequireRole::new`, `RequirePermission::new` and `ApiKeyMiddleware::new` take any `RoleStore` or `ApiKeyStore` instead of `Arc<dyn Database>`. `Arc<dyn Database>`, `DbPool` and `Arc<DbPool>` still work as before. A type of your own that implemented `Database` needs `RoleStore` or `ApiKeyStore` as well.
 - **Breaking:** `RequireRole::check` and `RequirePermission::check` return `Granted` instead of `bool`. Use `.granted()` for the bool, or `require()` to refuse the request with a 403.
 - **Breaking:** sessions are stored under a hash of their id, so 3.x sessions are not found. `RedisSessionStore::with_legacy_lookup` moves them over as users return.
 - **Breaking:** API keys in the query string are refused unless `allow_query_param()` is set.
@@ -21,6 +22,9 @@ which remains the full documentation hub.
 
 ### Added
 
+- `RoleStore` and `ApiKeyStore`: `RequireRole`, `RequirePermission` and `ApiKeyMiddleware` read through them, so the guards and API keys work over Diesel, SeaORM, plain sqlx or anything else. toxi-db's `DbPool`, `DbTransaction` and `dyn Database` implement both. The guards, `Granted`, `ApiKey` and `ApiKeyMiddleware` no longer need the `database` feature.
+- `ApiKey::verify_with`, which checks a key against any `ApiKeyStore`.
+- `security::token_digest`, the digest the token helpers store, for storing reset and verification tokens with another ORM.
 - `database`, `redis` and `oauth2` features, all on by default. With `database` off, toxi-db is not compiled.
 - `TotpGuard`, which stops TOTP code reuse and limits attempts per user.
 - `TotpCipher` for encrypting TOTP secrets.

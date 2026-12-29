@@ -1,7 +1,9 @@
 # Authorization: roles, permissions and `Granted`
 
-Behind the `database` feature. The guards take a `toxi-db` `Database` and
-work on SQLite, PostgreSQL and MySQL.
+The guards read from a `RoleStore`. With the `database` feature, a
+`toxi-db` `Database` is one and works on SQLite, PostgreSQL and MySQL. On
+any other data layer, implement `RoleStore` yourself: see
+[Your own store](#your-own-store).
 
 ## `require()` or `check()`
 
@@ -135,9 +137,54 @@ user-to-permission grant.
 
 The `description` columns may be `NULL`; every other column is required.
 
+## Your own store
+
+`RoleStore` is two async methods. Implement it over whatever holds your
+roles, a Diesel pool, a SeaORM connection, a plain sqlx pool or an HTTP
+call, and hand it to the guards in place of the database:
+
+```rust
+use sqlx::SqlitePool;
+use toxi_auth::{RequireRole, RoleStore, StoreResult};
+use toxi_core::{Result as ToxiResult, ToxiRequest};
+
+#[derive(Clone)]
+struct Roles(SqlitePool);
+
+#[async_trait::async_trait]
+impl RoleStore for Roles {
+    async fn has_role(&self, user_id: i64, role: &str) -> StoreResult<bool> {
+        let hit: Option<i64> = sqlx::query_scalar(
+            "select 1 from user_roles ur join roles r on r.id = ur.role_id \
+             where ur.user_id = ? and r.name = ?",
+        )
+        .bind(user_id)
+        .bind(role)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(hit.is_some())
+    }
+
+    async fn has_permission(&self, user_id: i64, permission: &str) -> StoreResult<bool> {
+        let _ = (user_id, permission);
+        Ok(false)
+    }
+}
+
+async fn admin_only(req: &ToxiRequest, roles: Roles) -> ToxiResult<&'static str> {
+    RequireRole::new("admin", roles).require(req).await?;
+    Ok("ok")
+}
+```
+
+Any error type converts into `StoreError` with `?`. The guards log it and
+answer `Error::InternalServerError("Database error")`. Your tables can be
+shaped however you like; the SQL under [The tables](#the-tables) is only
+what the toxi-db store runs.
+
 ## `AuthorizationService`
 
-The same questions without a request, for code that already knows the user
+Behind `database`. The same questions without a request, for code that already knows the user
 id: background jobs, admin tooling, tests.
 
 ```rust
