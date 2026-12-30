@@ -6,6 +6,8 @@ which remains the full documentation hub.
 
 ## 4.0.0 - 2026-12-18
 
+Auth and session layers that stack with any tower layer, role and API key checks over any store, and OAuth2 and Redis behind their own features so the default build stays small.
+
 ### Changed
 
 - `AuthLayer` and `SessionLayer` answer `http::Response<Body>` and take any inner service whose response is a `Response` or an `http::Response<B>`, so they stack with tower-http layers around a `Router` in one `ServiceBuilder`.
