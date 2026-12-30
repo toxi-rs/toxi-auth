@@ -17,7 +17,7 @@ Auth and session layers that stack with any tower layer, role and API key checks
 - **Breaking:** API keys in the query string are refused unless `allow_query_param()` is set.
 - **Breaking:** `RedisSessionStore` and `SessionManager::new_redis` need the `redis` feature, and the `oauth2` module needs `oauth2`. Through the facade these are `auth-redis` and `auth-oauth2`.
 - **Breaking:** TOTP secrets are stored encrypted. `two_factor::enable` and `two_factor::get_secret` take a `&TotpCipher`, and `users.two_factor_secret` needs `VARCHAR(96)`. Secrets stored in plain text do not decrypt, so those users enrol again.
-- **Breaking:** `two_factor::generate_provisioning_uri` returns `Result<String>`. Add `?`; a secret that `generate_secret` did not issue is an error instead of a URI no app can use.
+- **Breaking:** `two_factor::generate_provisioning_uri` returns `Result<String>`. Add `?`; a secret that `generate_secret` did not issue is an error.
 - `AuthLayer` answers a missing or invalid token with a 401 response carrying `WWW-Authenticate: Bearer` instead of an `Err`, so layers above it add their headers. CORS preflights (`OPTIONS` with `Origin` and `Access-Control-Request-Method`) pass through without a token.
 - `SessionLayer` turns an error from below into its error response and still refreshes the session cookie on it. A 5xx is logged with its cause.
 - The direct `sqlx` dependency only uses `derive`, and `chrono` comes with the `database` feature.
@@ -42,7 +42,7 @@ Auth and session layers that stack with any tower layer, role and API key checks
 - The OAuth2 client works with GitHub: token requests ask for JSON, and userinfo requests send a `User-Agent`. Errors from the provider report the status.
 - Sessions expire, and expired sessions are removed on read.
 - The crate builds on its own, without toxi-db in the graph.
-- Roles, permissions, API keys and the authorization guards were compiled out of 3.x because the `database` feature they depend on was never declared. They are compiled in now.
+- Roles, permissions, API keys and the authorization guards are compiled in with the `database` feature.
 
 ### Security
 
