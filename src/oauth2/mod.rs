@@ -6,6 +6,9 @@ pub mod provider;
 pub mod providers;
 /// OAuth2 grant types and data structures.
 pub mod grants;
+/// Storage for the provider's clients, codes and tokens.
+pub mod store;
+mod tokens;
 
 /// Re-exports from the `client` module.
 pub use client::{OAuth2Client, OAuth2Config, generate_pkce};
@@ -13,5 +16,9 @@ pub use client::{OAuth2Client, OAuth2Config, generate_pkce};
 pub use provider::{OAuth2Provider, AuthorizationRequest, TokenRequest, TokenResponse};
 /// Re-export of `ProviderConfig`.
 pub use providers::ProviderConfig;
+/// Re-exports from the `store` module.
+pub use store::{InMemoryOAuth2Store, IssuedCode, IssuedToken, OAuth2Store};
+/// What `OAuth2Provider::introspect` returns.
+pub use tokens::Introspection;
 /// Re-exports from the `grants` module.
 pub use grants::{GrantType, AuthorizationCodeGrant, ClientCredentialsGrant};

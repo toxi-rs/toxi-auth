@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::RwLock;
-use uuid::Uuid;
+use std::time::Duration;
 use crate::{AuthError, Result};
 use crate::oauth2::grants::AuthorizationCodeGrant;
+use crate::oauth2::store::{now, token_hash, InMemoryOAuth2Store, IssuedCode, OAuth2Store};
 use base64::Engine;
 
 /// Authorization request
@@ -43,10 +42,16 @@ pub struct TokenResponse {
     pub scope: Option<String>,
 }
 
-/// OAuth2 provider
+/// OAuth2 authorization server: register clients, issue codes, redeem
+/// them for tokens, and introspect, refresh and revoke those tokens.
+///
+/// Clients, codes and tokens live in an [`OAuth2Store`]. [`new`](Self::new)
+/// keeps them in memory; [`with_store`](Self::with_store) takes your own.
 pub struct OAuth2Provider {
-    codes: Arc<RwLock<HashMap<String, AuthorizationCodeGrant>>>,
-    clients: Arc<RwLock<HashMap<String, ClientConfig>>>,
+    pub(super) store: Arc<dyn OAuth2Store>,
+    pub(super) code_ttl: Duration,
+    pub(super) access_ttl: Duration,
+    pub(super) refresh_ttl: Duration,
 }
 
 /// Configuration for an OAuth2 client registered with the provider.
@@ -58,113 +63,135 @@ pub struct ClientConfig {
 }
 
 impl OAuth2Provider {
-    /// Create a new `OAuth2Provider` with no registered clients.
+    /// Create a new `OAuth2Provider` with no registered clients, keeping
+    /// everything in memory.
     pub fn new() -> Self {
+        Self::with_store(Arc::new(InMemoryOAuth2Store::new()))
+    }
+
+    /// A provider over your own storage, so tokens survive a restart and
+    /// every instance sees the same ones.
+    pub fn with_store(store: Arc<dyn OAuth2Store>) -> Self {
         Self {
-            codes: Arc::new(RwLock::new(HashMap::new())),
-            clients: Arc::new(RwLock::new(HashMap::new())),
+            store,
+            code_ttl: Duration::from_secs(600),
+            access_ttl: Duration::from_secs(3600),
+            refresh_ttl: Duration::from_secs(30 * 24 * 3600),
         }
+    }
+
+    /// How long an access token lives. One hour by default.
+    pub fn access_token_ttl(mut self, ttl: Duration) -> Self {
+        self.access_ttl = ttl;
+        self
+    }
+
+    /// How long a refresh token lives. 30 days by default.
+    pub fn refresh_token_ttl(mut self, ttl: Duration) -> Self {
+        self.refresh_ttl = ttl;
+        self
+    }
+
+    /// How long an authorization code can wait to be redeemed. Ten
+    /// minutes by default.
+    pub fn code_ttl(mut self, ttl: Duration) -> Self {
+        self.code_ttl = ttl;
+        self
     }
 
     /// Register a client
     pub async fn register_client(&self, config: ClientConfig) -> Result<()> {
-        let mut clients = self.clients.write().await;
-        clients.insert(config.client_id.clone(), config);
-        Ok(())
+        self.store.put_client(config).await
     }
 
-    /// Handle authorization request
-    pub async fn authorize(&self, req: AuthorizationRequest, _user_id: String) -> Result<String> {
-        // Validate client
-        let clients = self.clients.read().await;
-        let client = clients.get(&req.client_id)
+    /// The registered client, if the secret matches (constant time).
+    pub(super) async fn authenticate_client(&self, client_id: &str, secret: &str) -> Result<ClientConfig> {
+        let client = self
+            .store
+            .get_client(client_id)
+            .await?
+            .ok_or(AuthError::InvalidCredentials)?;
+        if !secrets_match(&client.client_secret, secret) {
+            return Err(AuthError::InvalidCredentials);
+        }
+        Ok(client)
+    }
+
+    /// Handle an authorization request for a user who approved it, and
+    /// return the code to send back to the client.
+    pub async fn authorize(&self, req: AuthorizationRequest, user_id: String) -> Result<String> {
+        let client = self
+            .store
+            .get_client(&req.client_id)
+            .await?
             .ok_or(AuthError::InvalidCredentials)?;
 
-        // Validate redirect URI
         if !client.redirect_uris.contains(&req.redirect_uri) {
             return Err(AuthError::InvalidCredentials);
         }
 
-        // Generate authorization code
         let mut grant = AuthorizationCodeGrant::new(
             req.client_id.clone(),
             req.redirect_uri.clone(),
-            600, // 10 minutes
+            self.code_ttl.as_secs(),
         );
-
         if let Some(challenge) = req.code_challenge {
             grant = grant.with_pkce(challenge);
         }
 
-        let code = grant.code.clone();
-        let mut codes = self.codes.write().await;
-        codes.insert(code.clone(), grant);
-
-        Ok(code)
+        self.store
+            .put_code(IssuedCode {
+                code_hash: token_hash(&grant.code),
+                client_id: grant.client_id,
+                redirect_uri: grant.redirect_uri,
+                user_id,
+                scope: req.scope,
+                code_challenge: grant.code_challenge,
+                expires_at: grant.expires_at,
+            })
+            .await?;
+        Ok(grant.code)
     }
 
     /// Exchange authorization code for access token
     pub async fn exchange_code(&self, req: TokenRequest) -> Result<TokenResponse> {
         let code = req.code.ok_or(AuthError::InvalidToken)?;
 
-        // Get and remove authorization code
-        let mut codes = self.codes.write().await;
-        let grant = codes.remove(&code).ok_or(AuthError::InvalidToken)?;
+        // taken out, so a code works once whatever happens next
+        let grant = self
+            .store
+            .take_code(&token_hash(&code))
+            .await?
+            .ok_or(AuthError::InvalidToken)?;
 
-        // Validate client
-        let clients = self.clients.read().await;
-        let client = clients.get(&req.client_id)
-            .ok_or(AuthError::InvalidCredentials)?;
-
-        // Constant time: `!=` leaks how much of a guess was right.
-        if !secrets_match(&client.client_secret, &req.client_secret) {
-            return Err(AuthError::InvalidCredentials);
-        }
+        self.authenticate_client(&req.client_id, &req.client_secret).await?;
 
         // RFC 6749 4.1.3: the code belongs to the client it was issued to.
         if grant.client_id != req.client_id {
             return Err(AuthError::InvalidCredentials);
         }
 
-        // Validate redirect URI
         if let Some(redirect_uri) = req.redirect_uri {
             if grant.redirect_uri != redirect_uri {
                 return Err(AuthError::InvalidCredentials);
             }
         }
 
-        // Check expiration
-        if grant.is_expired() {
+        if now() >= grant.expires_at {
             return Err(AuthError::TokenExpired);
         }
 
-        // Validate PKCE if used
-        if let Some(challenge) = grant.code_challenge {
+        if let Some(challenge) = &grant.code_challenge {
             let verifier = req.code_verifier.ok_or(AuthError::InvalidToken)?;
-            
-            // Verify PKCE challenge using SHA256
-            use sha2::{Sha256, Digest};
-            let mut hasher = Sha256::new();
-            hasher.update(verifier.as_bytes());
-            let computed_challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .encode(hasher.finalize());
-            
-            if computed_challenge != challenge {
+            use sha2::{Digest, Sha256};
+            let computed = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(Sha256::digest(verifier.as_bytes()));
+            if &computed != challenge {
                 return Err(AuthError::InvalidToken);
             }
         }
 
-        // Generate access token
-        let access_token = Uuid::new_v4().to_string();
-        let refresh_token = Uuid::new_v4().to_string();
-
-        Ok(TokenResponse {
-            access_token,
-            token_type: "Bearer".to_string(),
-            expires_in: 3600,
-            refresh_token: Some(refresh_token),
-            scope: None,
-        })
+        self.issue(grant.client_id, grant.user_id, grant.scope).await
     }
 }
 
@@ -176,7 +203,7 @@ impl Default for OAuth2Provider {
 
 /// Compare secrets without leaking where they diverge. Length is compared
 /// in the clear; that much is not useful the way a matching prefix is.
-fn secrets_match(a: &str, b: &str) -> bool {
+pub(super) fn secrets_match(a: &str, b: &str) -> bool {
     use subtle::ConstantTimeEq;
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && bool::from(a.ct_eq(b))

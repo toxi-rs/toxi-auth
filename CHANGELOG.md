@@ -4,6 +4,18 @@ Per-crate history extracted from the monolith changelog
 ([toxi-rs/toxi-auth](https://github.com/toxi-rs/toxi-auth/blob/main/CHANGELOG.md)),
 which remains the full documentation hub.
 
+## Unreleased
+
+### Added
+
+- `JwtManager::verify_as::<C>(token, &validation)` decodes into your own claims type under your own `Validation`, so tokens with `id` instead of `sub`, without `exp`, or with an audience or issuer to check can be verified. `JwtManager::validation()` returns the default rules to start from. `toxi_auth::jwt::Validation` and `Algorithm` are re-exported. `verify` is unchanged.
+- `OAuth2Store`, the storage behind `OAuth2Provider` for clients, codes and issued tokens, with `InMemoryOAuth2Store` as the default and `OAuth2Provider::with_store` for your own. Codes and tokens are stored as SHA-256 hashes.
+- `OAuth2Provider::introspect` (RFC 7662), `revoke` (RFC 7009), `refresh`, and `token`, which answers a token request by its `grant_type`. Lifetimes are set with `access_token_ttl`, `refresh_token_ttl` and `code_ttl`.
+
+### Changed
+
+- Tokens from `OAuth2Provider` are 256-bit random strings, stored so they can be checked, and the token response carries the scope the user approved. Expired codes are dropped as new ones are issued.
+
 ## 4.0.0 - 2026-12-18
 
 Auth and session layers that stack with any tower layer, role and API key checks over any store, and OAuth2 and Redis behind their own features so the default build stays small.
