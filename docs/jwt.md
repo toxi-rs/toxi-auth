@@ -30,7 +30,8 @@ assert!(!back.has_role("owner"));
 `Option<Vec<String>>` and are left out of the token when they are `None`.
 
 `generate_token` is generic over anything `Serialize`, so a claims struct
-of your own works. `verify` always decodes into this crate's `Claims`.
+of your own works. `verify` decodes into this crate's `Claims`; to read
+your own claims type, use `verify_as` (below).
 
 ## Keep the manager
 
@@ -63,9 +64,48 @@ In a server, build one `JwtManager`, put it in an `Arc`, and share it.
 | `iss`, `aud`, `sub` | not checked against anything |
 
 So a token without an `exp` claim does not verify, and a token whose `exp`
-has passed does not verify once it is more than a minute stale. If you need
-an issuer or audience check, or `nbf` enforced, decode with `jsonwebtoken`
-yourself and your own `Validation`.
+has passed does not verify once it is more than a minute stale.
+
+## Your own claims and rules
+
+`verify_as` decodes into any type you name and checks the token against a
+`Validation` you pass. The signature is always checked. Start from
+`validation()`, the rules `verify` uses, and change what you need:
+
+```rust
+use serde::{Deserialize, Serialize};
+use toxi_auth::jwt::{Algorithm, Validation};
+use toxi_auth::JwtManager;
+
+// Tokens from another service: `id` instead of `sub`, and no `exp`.
+#[derive(Serialize, Deserialize)]
+struct WorkerClaims {
+    id: String,
+    team: String,
+}
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let jwt = JwtManager::new("secret".to_string());
+let token = jwt.generate_token(&WorkerClaims { id: "w-1".into(), team: "ops".into() })?;
+
+let mut rules = jwt.validation();
+rules.required_spec_claims.clear(); // no claim is required
+rules.validate_exp = false;         // and expiry is not checked
+let claims: WorkerClaims = jwt.verify_as(&token, &rules)?;
+assert_eq!(claims.id, "w-1");
+
+// Or check audience, issuer and nbf.
+let mut strict = Validation::new(Algorithm::HS256);
+strict.set_audience(&["billing"]);
+strict.set_issuer(&["auth.example.com"]);
+strict.validate_nbf = true;
+# let _ = strict;
+# Ok(())
+# }
+```
+
+Only turn off `exp` for tokens you have another way to expire, such as
+short-lived service tokens on a private network.
 
 HS256 uses one shared secret: anyone who can verify a token can also create
 one.

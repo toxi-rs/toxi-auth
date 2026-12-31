@@ -1,5 +1,10 @@
-use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+/// The rules a token is checked against, from `jsonwebtoken`. Start from
+/// [`JwtManager::validation`] and change what you need.
+pub use jsonwebtoken::{Algorithm, Validation};
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::Result;
 
@@ -91,9 +96,50 @@ impl JwtManager {
     }
 
     /// Verify a signed JWT and return its claims.
+    ///
+    /// Decodes into [`Claims`] (`sub`, `exp`, `iat` and `nbf` required)
+    /// under the default rules. For tokens shaped differently, use
+    /// [`verify_as`](Self::verify_as).
     pub fn verify(&self, token: &str) -> Result<Claims> {
         let token_data = decode::<Claims>(token, &self.decoding_key, &self.validation)?;
         Ok(token_data.claims)
+    }
+
+    /// The rules [`verify`](Self::verify) uses: HS256, signature checked,
+    /// `exp` required and checked. A copy, to adjust and pass to
+    /// [`verify_as`](Self::verify_as).
+    pub fn validation(&self) -> Validation {
+        self.validation.clone()
+    }
+
+    /// Verify a signed JWT against your own rules and decode it into your
+    /// own claims type.
+    ///
+    /// The signature is always checked. Everything else is up to
+    /// `validation`: required claims, expiry, leeway, audience, issuer.
+    ///
+    /// ```rust
+    /// use serde::{Deserialize, Serialize};
+    /// use toxi_auth::JwtManager;
+    ///
+    /// // A token another service issues: `id` instead of `sub`, no `exp`.
+    /// #[derive(Serialize, Deserialize)]
+    /// struct ServiceClaims {
+    ///     id: String,
+    /// }
+    ///
+    /// let jwt = JwtManager::new("secret".into());
+    /// let token = jwt.generate_token(&ServiceClaims { id: "svc-1".into() }).unwrap();
+    ///
+    /// let mut rules = jwt.validation();
+    /// rules.required_spec_claims.clear(); // nothing is required
+    /// rules.validate_exp = false;         // and no expiry is checked
+    ///
+    /// let claims: ServiceClaims = jwt.verify_as(&token, &rules).unwrap();
+    /// assert_eq!(claims.id, "svc-1");
+    /// ```
+    pub fn verify_as<C: DeserializeOwned>(&self, token: &str, validation: &Validation) -> Result<C> {
+        Ok(decode::<C>(token, &self.decoding_key, validation)?.claims)
     }
 }
 

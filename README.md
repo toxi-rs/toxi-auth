@@ -44,6 +44,11 @@ assert!(back.has_role("admin"));
 
 Build one `JwtManager` and share it (for example in an `Arc`).
 
+For tokens shaped differently, such as ones from another service with
+`id` instead of `sub` or no `exp`, `jwt.verify_as::<YourClaims>(&token,
+&rules)` decodes into your own type under rules you set. See
+[docs/jwt.md](https://github.com/toxi-rs/toxi-auth/blob/main/docs/jwt.md).
+
 ## Protect routes with a JWT
 
 `AuthLayer` (a tower layer) checks the `Authorization: Bearer` header and answers 401,
